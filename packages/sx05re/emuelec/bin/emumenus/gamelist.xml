@@ -95,9 +95,4 @@
 		<name>openMSX</name>
 		<desc>MSX emulator - boots to BASIC</desc>
 	</game>
-	<game>
-		<path>./touchHLE.sh</path>
-		<name>touchHLE</name>
-		<desc>iOS app emulator - app selection</desc>
-	</game>
 </gameList>
