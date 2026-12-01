@@ -1,0 +1,30 @@
+diff --git SDL/SDL20.cpp SDL/SDL20.cpp
+index 707fa25..36883a4 100644
+--- a/SDL/SDL20.cpp
++++ b/SDL/SDL20.cpp
+@@ -325,7 +325,9 @@ void SDLTexture::SaveWindowPosition()
+     if (!m_window || !m_rDisplay.w)
+         return;
+ 
+-    SDL_SetWindowFullscreen(m_window, 0);
++    // KMSDRM: leaving fullscreen switches the display to the window size
++    if (SDL_GetWindowFlags(m_window) & SDL_WINDOW_FULLSCREEN)
++        return;
+ 
+     auto window_flags = SDL_GetWindowFlags(m_window);
+     auto maximised = (window_flags & SDL_WINDOW_MAXIMIZED) ? 1 : 0;
+diff --git SDL/SDL20_GL3.cpp SDL/SDL20_GL3.cpp
+index f0bcab5..929eca2 100644
+--- a/SDL/SDL20_GL3.cpp
++++ b/SDL/SDL20_GL3.cpp
+@@ -487,7 +487,9 @@ void SDL_GL3::SaveWindowPosition()
+     if (!m_window || !m_rDisplay.w)
+         return;
+ 
+-    SDL_SetWindowFullscreen(m_window, 0);
++    // KMSDRM: leaving fullscreen switches the display to the window size
++    if (SDL_GetWindowFlags(m_window) & SDL_WINDOW_FULLSCREEN)
++        return;
+ 
+     auto window_flags = SDL_GetWindowFlags(m_window);
+     auto maximised = (window_flags & SDL_WINDOW_MAXIMIZED) ? 1 : 0;
