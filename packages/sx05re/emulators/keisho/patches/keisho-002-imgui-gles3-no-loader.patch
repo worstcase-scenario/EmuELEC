@@ -1,0 +1,16 @@
+diff --git a/cmake/Dependencies.cmake b/cmake/Dependencies.cmake
+index f8c172e..3e96681 100644
+--- a/cmake/Dependencies.cmake
++++ b/cmake/Dependencies.cmake
+@@ -393,7 +393,10 @@ else()
+             "${SM2_IMGUI_DIR}"
+             "${SM2_IMGUI_DIR}/backends"
+         )
+-        target_link_libraries(sm2_imgui_gles PUBLIC SDL3::SDL3)
++        # ES3 headers instead of the bundled loader: it dlopens libGL.so, which
++        # is gl4es on EmuELEC, and ImGui's shaders then fail on the ES context
++        target_compile_definitions(sm2_imgui_gles PRIVATE IMGUI_IMPL_OPENGL_ES3)
++        target_link_libraries(sm2_imgui_gles PUBLIC SDL3::SDL3 GLESv2)
+         if(NOT MSVC)
+             target_compile_options(sm2_imgui_gles PRIVATE -w)
+         endif()

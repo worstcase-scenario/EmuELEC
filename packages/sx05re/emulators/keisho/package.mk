@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 PKG_NAME="keisho"
-PKG_VERSION="d7c7dd885bcf46bfc67c30ce70fa6fedb0866168"
+PKG_VERSION="64950ba0abb39a94155356b342f4d1ef34007ac0"
 PKG_ARCH="aarch64"
 PKG_LICENSE="GPL-3.0-or-later"
 PKG_SITE="https://github.com/dmanlfc/sm2-emu"
