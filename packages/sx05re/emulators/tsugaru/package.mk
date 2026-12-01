@@ -33,6 +33,4 @@ makeinstall_target() {
   chmod +x ${INSTALL}/usr/bin/tsugarustart.sh
   mkdir -p ${INSTALL}/usr/config/tsugaru
   cp ${PKG_DIR}/config/tsugaru.gptk ${INSTALL}/usr/config/tsugaru/tsugaru.gptk
-  mkdir -p ${INSTALL}/usr/bin/emumenus
-  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 }

@@ -59,6 +59,4 @@ makeinstall_target() {
     cp -f "${PKG_DIR}/config/xroar.gptk" \
       "${INSTALL}/usr/config/emuelec/configs/xroar/gptk/xroar.gptk"
   fi
-  mkdir -p ${INSTALL}/usr/bin/emumenus
-  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 }

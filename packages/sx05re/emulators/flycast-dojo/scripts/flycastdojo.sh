@@ -45,7 +45,9 @@ PLAYER="${PLAYER// /_}"
 
 #Here is a way I found to access the menu more easily without needing a specific file, being able to access any_name.iso
 #The file must be smaller than 1 kb which can be a renamed clean text block
-if [ "$(wc -c < "$1")" -lt $((1 * 1024)) ]; then
+if [ -z "$1" ]; then
+    flycastdojo -config dojo:PlayerName=${PLAYER}
+elif [ "$(wc -c < "$1")" -lt $((1 * 1024)) ]; then
     flycastdojo -config dojo:PlayerName=${PLAYER} -config network:GGPO=yes ""
 else
     flycastdojo -config network:GGPO=no -config dojo:PlayerName=${PLAYER} "$1"

@@ -91,7 +91,7 @@ sleep 1
 LIBGL_NOTEST=1 /usr/bin/xroar -fs \
   -rompath /storage/roms/bios:/storage/roms/bios/xroar \
   -default-machine "$MACHINE" \
-  ${ROM:+${LOAD_FLAG} "$ROM"} \
+  ${LOAD_FLAG} "$ROM" \
   ${TYPE_PARAM}
 
 # Cleanup

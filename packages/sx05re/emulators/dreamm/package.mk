@@ -27,6 +27,4 @@ makeinstall_target() {
 
   mkdir -p ${INSTALL}/usr/config/emuelec/configs/gptokeyb
   cp -f ${PKG_DIR}/config/dreamm.gptk ${INSTALL}/usr/config/emuelec/configs/gptokeyb/dreamm.gptk
-  mkdir -p ${INSTALL}/usr/bin/emumenus
-  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 }

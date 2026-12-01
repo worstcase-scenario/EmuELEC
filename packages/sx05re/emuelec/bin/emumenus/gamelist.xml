@@ -26,19 +26,9 @@
 		<desc>Atari Jaguar emulator - main menu</desc>
 	</game>
 	<game>
-		<path>./Commander X16.sh</path>
-		<name>Commander X16</name>
-		<desc>Commander X16 emulator - boots to BASIC</desc>
-	</game>
-	<game>
 		<path>./DOSBox Staging.sh</path>
 		<name>DOSBox Staging</name>
 		<desc>DOS emulator - DOS prompt</desc>
-	</game>
-	<game>
-		<path>./DREAMM.sh</path>
-		<name>DREAMM</name>
-		<desc>LucasArts/SCUMM engine emulator - frontend</desc>
 	</game>
 	<game>
 		<path>./DuckStation.sh</path>
@@ -76,11 +66,6 @@
 		<desc>MAME standalone - machine selection and settings</desc>
 	</game>
 	<game>
-		<path>./MEMU.sh</path>
-		<name>MEMU</name>
-		<desc>Memotech MTX emulator - boots to BASIC</desc>
-	</game>
-	<game>
 		<path>./Oricutron.sh</path>
 		<name>Oricutron</name>
 		<desc>Oric emulator - boots to BASIC, F1 opens the menu</desc>
@@ -111,19 +96,9 @@
 		<desc>TI-99/4A emulator - boots to the title screen</desc>
 	</game>
 	<game>
-		<path>./Tsugaru.sh</path>
-		<name>Tsugaru</name>
-		<desc>FM Towns emulator - boots without media</desc>
-	</game>
-	<game>
 		<path>./Vita3K.sh</path>
 		<name>Vita3K</name>
 		<desc>PS Vita emulator - main menu</desc>
-	</game>
-	<game>
-		<path>./XRoar.sh</path>
-		<name>XRoar</name>
-		<desc>Dragon/CoCo emulator - boots to BASIC</desc>
 	</game>
 	<game>
 		<path>./Ymir.sh</path>

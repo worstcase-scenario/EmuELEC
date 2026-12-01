@@ -99,7 +99,7 @@ makeinstall_target() {
 	# Emulator Menus: keep only entries whose script was installed by a dependency of this build
 	EMUMENUS=""
 	for p in ${PKG_DEPENDS_TARGET}; do
-		EMUMENUS+="$(ls "$(get_install_dir ${p})/usr/bin/emumenus" 2>/dev/null)"$'\n'
+		EMUMENUS+="$(ls "$(get_install_dir ${p})/usr/bin/emumenus" 2>/dev/null || :)"$'\n'
 	done
 	xmlstarlet sel -t -v "/gameList/game/path" -n ${INSTALL}/usr/bin/emumenus/gamelist.xml | while read -r f; do
 		grep -qxF "${f#./}" <<< "${EMUMENUS}" || xmlstarlet ed -L -P -d "/gameList/game[path='${f}']" ${INSTALL}/usr/bin/emumenus/gamelist.xml

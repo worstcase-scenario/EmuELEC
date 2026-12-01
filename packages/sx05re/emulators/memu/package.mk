@@ -54,6 +54,4 @@ makeinstall_target() {
         ${PKG_BUILD}/run_time/disks \
         ${PKG_BUILD}/run_time/tapes \
     ${INSTALL}/usr/config/emuelec/configs/memu/
-  mkdir -p ${INSTALL}/usr/bin/emumenus
-  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 }
