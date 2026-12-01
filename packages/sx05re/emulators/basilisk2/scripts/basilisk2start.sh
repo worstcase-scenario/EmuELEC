@@ -35,7 +35,7 @@ gptokeyb 1 BasiliskII -c "$GPTK_CONFIG" &
 sleep 1
 
 # Launch Basilisk II
-/usr/bin/BasiliskII --config "$PREFS" ${ROM:+--disk "$ROM"}
+/usr/bin/BasiliskII --config "$PREFS" --disk "$ROM"
 
 # Cleanup
 killall -9 gptokeyb 2>/dev/null

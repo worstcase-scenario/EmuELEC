@@ -11,11 +11,6 @@
 		<desc>Amiga emulator (lite) - configuration GUI</desc>
 	</game>
 	<game>
-		<path>./Basilisk II.sh</path>
-		<name>Basilisk II</name>
-		<desc>68k Macintosh emulator - boots the disks set in the prefs</desc>
-	</game>
-	<game>
 		<path>./BigInstinct.sh</path>
 		<name>BigInstinct</name>
 		<desc>Killer Instinct arcade emulator - main menu</desc>

@@ -64,6 +64,4 @@ makeinstall_target() {
   mkdir -p ${INSTALL}/usr/config/emuelec/configs/basilisk2/gptk
   cp ${PKG_DIR}/config/basilisk2.prefs ${INSTALL}/usr/config/emuelec/configs/basilisk2/
   cp ${PKG_DIR}/config/basilisk2.gptk ${INSTALL}/usr/config/emuelec/configs/basilisk2/gptk/
-  mkdir -p ${INSTALL}/usr/bin/emumenus
-  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 }
