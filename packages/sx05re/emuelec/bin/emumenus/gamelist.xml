@@ -1,0 +1,143 @@
+<?xml version="1.0"?>
+<gameList>
+	<game>
+		<path>./Amiberry.sh</path>
+		<name>Amiberry</name>
+		<desc>Amiga emulator - configuration GUI</desc>
+	</game>
+	<game>
+		<path>./Amiberry Lite.sh</path>
+		<name>Amiberry Lite</name>
+		<desc>Amiga emulator (lite) - configuration GUI</desc>
+	</game>
+	<game>
+		<path>./Basilisk II.sh</path>
+		<name>Basilisk II</name>
+		<desc>68k Macintosh emulator - boots the disks set in the prefs</desc>
+	</game>
+	<game>
+		<path>./BigInstinct.sh</path>
+		<name>BigInstinct</name>
+		<desc>Killer Instinct arcade emulator - main menu</desc>
+	</game>
+	<game>
+		<path>./BigPEmu.sh</path>
+		<name>BigPEmu</name>
+		<desc>Atari Jaguar emulator - main menu</desc>
+	</game>
+	<game>
+		<path>./Commander X16.sh</path>
+		<name>Commander X16</name>
+		<desc>Commander X16 emulator - boots to BASIC</desc>
+	</game>
+	<game>
+		<path>./DOSBox Staging.sh</path>
+		<name>DOSBox Staging</name>
+		<desc>DOS emulator - DOS prompt</desc>
+	</game>
+	<game>
+		<path>./DREAMM.sh</path>
+		<name>DREAMM</name>
+		<desc>LucasArts/SCUMM engine emulator - frontend</desc>
+	</game>
+	<game>
+		<path>./DuckStation.sh</path>
+		<name>DuckStation</name>
+		<desc>PlayStation emulator - fullscreen UI</desc>
+	</game>
+	<game>
+		<path>./EKA2L1.sh</path>
+		<name>EKA2L1</name>
+		<desc>Symbian/N-Gage emulator - device selection</desc>
+	</game>
+	<game>
+		<path>./Flycast Dojo.sh</path>
+		<name>Flycast Dojo</name>
+		<desc>Dreamcast/Naomi emulator with netplay - GUI</desc>
+	</game>
+	<game>
+		<path>./Flycast.sh</path>
+		<name>Flycast</name>
+		<desc>Dreamcast/Naomi/Atomiswave emulator - GUI</desc>
+	</game>
+	<game>
+		<path>./Hatari.sh</path>
+		<name>Hatari</name>
+		<desc>Atari ST emulator - boots to GEM, F12 opens the menu</desc>
+	</game>
+	<game>
+		<path>./Keisho.sh</path>
+		<name>Keisho</name>
+		<desc>Sega Model 1/2/3 emulator - game list and settings</desc>
+	</game>
+	<game>
+		<path>./MAME.sh</path>
+		<name>MAME</name>
+		<desc>MAME standalone - machine selection and settings</desc>
+	</game>
+	<game>
+		<path>./MEMU.sh</path>
+		<name>MEMU</name>
+		<desc>Memotech MTX emulator - boots to BASIC</desc>
+	</game>
+	<game>
+		<path>./Oricutron.sh</path>
+		<name>Oricutron</name>
+		<desc>Oric emulator - boots to BASIC, F1 opens the menu</desc>
+	</game>
+	<game>
+		<path>./PPSSPP.sh</path>
+		<name>PPSSPP</name>
+		<desc>PSP emulator - main menu</desc>
+	</game>
+	<game>
+		<path>./ScummVM.sh</path>
+		<name>ScummVM</name>
+		<desc>ScummVM - launcher and options</desc>
+	</game>
+	<game>
+		<path>./SimCoupe.sh</path>
+		<name>SimCoupe</name>
+		<desc>SAM Coupe emulator - boots to BASIC, F10 opens the options</desc>
+	</game>
+	<game>
+		<path>./Stella.sh</path>
+		<name>Stella</name>
+		<desc>Atari 2600 emulator - launcher and options</desc>
+	</game>
+	<game>
+		<path>./TI99Sim.sh</path>
+		<name>TI99Sim</name>
+		<desc>TI-99/4A emulator - boots to the title screen</desc>
+	</game>
+	<game>
+		<path>./Tsugaru.sh</path>
+		<name>Tsugaru</name>
+		<desc>FM Towns emulator - boots without media</desc>
+	</game>
+	<game>
+		<path>./Vita3K.sh</path>
+		<name>Vita3K</name>
+		<desc>PS Vita emulator - main menu</desc>
+	</game>
+	<game>
+		<path>./XRoar.sh</path>
+		<name>XRoar</name>
+		<desc>Dragon/CoCo emulator - boots to BASIC</desc>
+	</game>
+	<game>
+		<path>./Ymir.sh</path>
+		<name>Ymir</name>
+		<desc>Sega Saturn emulator - GUI</desc>
+	</game>
+	<game>
+		<path>./openMSX.sh</path>
+		<name>openMSX</name>
+		<desc>MSX emulator - boots to BASIC</desc>
+	</game>
+	<game>
+		<path>./touchHLE.sh</path>
+		<name>touchHLE</name>
+		<desc>iOS app emulator - app selection</desc>
+	</game>
+</gameList>
