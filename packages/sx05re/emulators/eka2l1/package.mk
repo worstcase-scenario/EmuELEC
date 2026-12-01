@@ -101,6 +101,4 @@ makeinstall_target() {
   # Gamepad config
   mkdir -p "${INSTALL}/usr/config/emuelec/configs/eka2l1/gptk"
   cp -f "${PKG_DIR}/config/eka.gptk" "${INSTALL}/usr/config/emuelec/configs/eka2l1/gptk/eka.gptk"
-  mkdir -p ${INSTALL}/usr/bin/emumenus
-  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 }

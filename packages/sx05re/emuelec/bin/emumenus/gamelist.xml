@@ -31,11 +31,6 @@
 		<desc>PlayStation emulator - fullscreen UI</desc>
 	</game>
 	<game>
-		<path>./EKA2L1.sh</path>
-		<name>EKA2L1</name>
-		<desc>Symbian/N-Gage emulator - device selection</desc>
-	</game>
-	<game>
 		<path>./Flycast Dojo.sh</path>
 		<name>Flycast Dojo</name>
 		<desc>Dreamcast/Naomi emulator with netplay - GUI</desc>
