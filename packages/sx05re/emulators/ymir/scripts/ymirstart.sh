@@ -41,4 +41,4 @@ ymir_set Video.Enhancements Deinterlace ${V}
 [ "$(ee ymir_meshes)" = "true" ] && V=true || V=false
 ymir_set Video.Enhancements TransparentMeshes ${V}
 
-ymir-sdl3 -p "${PROFILE}" -f "${1}"
+ymir-sdl3 -p "${PROFILE}" -f ${1:+"${1}"}

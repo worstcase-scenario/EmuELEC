@@ -23,7 +23,7 @@ if [ ! -f "$BIOS/FMT_SYS.ROM" ]; then
     echo "ERROR: FM Towns BIOS not found in $BIOS"
     exit 1
 fi
-if [ ! -f "$ROM" ]; then
+if [ -n "$ROM" ] && [ ! -f "$ROM" ]; then
     echo "ERROR: ROM not found: $ROM"
     exit 1
 fi
@@ -68,7 +68,7 @@ SDL_VIDEODRIVER="$VIDEO" "$BIN" "$BIOS" \
     -FULLSCREEN -AUTOSCALE -CDSPEED 32 \
     -HIGHRES -MAXSNDDBLBUF -NODAMPERWIRELINE \
     -GAMEPORT0 "$GAMEPORT0" \
-    $MEDIA "$ROM" $EXTRA < /dev/null
+    ${ROM:+$MEDIA "$ROM"} $EXTRA < /dev/null
 RC=$?
 
 [ -n "$GPTOKEYB_PID" ] && kill "$GPTOKEYB_PID" 2>/dev/null

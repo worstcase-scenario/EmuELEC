@@ -53,6 +53,6 @@ case "${EXT}" in
     ;;
 esac
 
-/usr/bin/memu -vid-win -snd-portaudio ${MEMU_EXTRA} "${ROM}" </dev/tty1
+/usr/bin/memu -vid-win -snd-portaudio ${MEMU_EXTRA} ${ROM:+"${ROM}"} </dev/tty1
 
 killall -9 gptokeyb 2>/dev/null

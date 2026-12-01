@@ -43,4 +43,6 @@ makeinstall_target() {
 	mkdir -p "${INSTALL}/usr/config/emuelec/configs"
 	ln -sf "/storage/.config/flycast-dojo" "${INSTALL}/usr/config/emuelec/configs/flycast-dojo"
 
+  mkdir -p ${INSTALL}/usr/bin/emumenus
+  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 }

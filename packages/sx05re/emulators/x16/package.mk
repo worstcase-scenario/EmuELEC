@@ -23,4 +23,6 @@ makeinstall_target() {
   mkdir -p ${INSTALL}/usr/share/x16-emulator
   install -m 0644 ${PKG_DIR}/files/rom.bin ${INSTALL}/usr/share/x16-emulator/
   install -m 0755 ${PKG_DIR}/scripts/x16emustart.sh ${INSTALL}/usr/bin/
+  mkdir -p ${INSTALL}/usr/bin/emumenus
+  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 }

@@ -38,7 +38,7 @@ fi
 case $1 in
 "sa")
 set_audio "fluidsynth"
-scummvm --fullscreen --joystick=0 ${EXTRA} "${GAME}"
+scummvm --fullscreen --joystick=0 ${EXTRA} ${GAME:+"${GAME}"}
 set_audio "pulseaudio"
 ;;
 "libretro")

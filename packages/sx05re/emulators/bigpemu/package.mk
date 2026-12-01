@@ -20,4 +20,6 @@ makeinstall_target() {
 
   cp -f ${PKG_DIR}/scripts/bigpemustart.sh ${INSTALL}/usr/bin/bigpemustart.sh
   chmod +x ${INSTALL}/usr/bin/bigpemustart.sh
+  mkdir -p ${INSTALL}/usr/bin/emumenus
+  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 }

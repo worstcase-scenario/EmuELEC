@@ -33,4 +33,6 @@ makeinstall_target() {
   cp mame ${INSTALL}/usr/bin/mame-sa
   cp -r bgfx hash plugins language ${INSTALL}/usr/share/mame/
   cp ${PKG_DIR}/scripts/mamesastart.sh ${INSTALL}/usr/bin/
+  mkdir -p ${INSTALL}/usr/bin/emumenus
+  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 }

@@ -23,4 +23,4 @@ case "${EE_ASPECT}" in
     16:9) OPTS+=(-config config:rend.WideScreen=yes -config config:rend.WidescreenGameHacks=yes) ;;
     4:3)  OPTS+=(-config config:rend.WideScreen=no -config config:rend.WidescreenGameHacks=no) ;;
 esac
-flycast -config window:fullscreen=yes -config window:width="${W:-1920}" -config window:height="${H:-1080}" "${OPTS[@]}" "${1}"
+flycast -config window:fullscreen=yes -config window:width="${W:-1920}" -config window:height="${H:-1080}" "${OPTS[@]}" ${1:+"${1}"}

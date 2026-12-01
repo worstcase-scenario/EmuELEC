@@ -29,7 +29,7 @@ gptokeyb 1 simcoupe -c "$GPTK_CONFIG" &
 sleep 1
 
 # Launch SimCoupe
-/usr/bin/simcoupe -rom /storage/roms/bios/samcoupe.rom -fullscreen -disk1 "$ROM" -autoboot
+/usr/bin/simcoupe -rom /storage/roms/bios/samcoupe.rom -fullscreen ${ROM:+-disk1 "$ROM" -autoboot}
 
 # Cleanup
 killall -9 gptokeyb

@@ -36,4 +36,6 @@ makeinstall_target() {
 
 	mkdir -p "${INSTALL}/usr/config/emuelec/configs"
 	ln -sf "/storage/.config/flycast" "${INSTALL}/usr/config/emuelec/configs/flycast"
+  mkdir -p ${INSTALL}/usr/bin/emumenus
+  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 }

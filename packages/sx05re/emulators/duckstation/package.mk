@@ -59,4 +59,6 @@ makeinstall_target() {
   
   rm -rf ${INSTALL}/usr/config/emuelec/configs/duckstation/duckstation-nogui
   rm -rf ${INSTALL}/usr/config/emuelec/configs/duckstation/common-tests
+  mkdir -p ${INSTALL}/usr/bin/emumenus
+  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 }

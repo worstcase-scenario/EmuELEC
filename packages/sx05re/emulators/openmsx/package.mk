@@ -48,4 +48,6 @@ makeinstall_target() {
   for f in $(ls $(get_build_dir gl4es)/include/GL); do
     rm -rf ${SYSROOT_PREFIX}/usr/include/GL/$f
   done
+  mkdir -p ${INSTALL}/usr/bin/emumenus
+  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 }

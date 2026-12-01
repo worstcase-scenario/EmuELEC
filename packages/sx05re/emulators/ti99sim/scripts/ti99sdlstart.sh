@@ -3,4 +3,4 @@
 
 ROM="${1}"
 
-/usr/bin/ti99sim-sdl --fullscreen --console=/storage/roms/bios/ti-994a.ctg "${ROM}"
+/usr/bin/ti99sim-sdl --fullscreen --console=/storage/roms/bios/ti-994a.ctg ${ROM:+"${ROM}"}

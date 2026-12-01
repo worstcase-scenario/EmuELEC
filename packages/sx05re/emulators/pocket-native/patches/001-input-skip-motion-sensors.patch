@@ -1,0 +1,14 @@
+diff --git a/frontend/src/input.rs b/frontend/src/input.rs
+index 7b57fde..058719a 100644
+--- a/frontend/src/input.rs
++++ b/frontend/src/input.rs
+@@ -131,6 +131,9 @@ fn pad_among(devices: &str) -> Option<(String, String)> {
+     blocks.into_iter().find_map(|block| {
+         // the name comes in quotes
+         let name = block.lines().find_map(|line| line.strip_prefix("N: Name="))?.trim_matches('"');
++        if name.ends_with("Motion Sensors") {
++            return None;
++        }
+         if !name.contains("Gamepad") && !name.contains("Controller") && !name.contains("Joypad") && !name.contains("joypad") && !h700_pad(name) && !rk3562_pad(name) && !miyoo_pad(name) && name != "muOS-Keys" {
+             return None;
+         }

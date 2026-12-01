@@ -53,4 +53,6 @@ post_makeinstall_target() {
   for i in metainfo pixmaps appdata applications doc icons man; do
     rm -rf "${INSTALL}/usr/local/share/${i}"
   done
+  mkdir -p ${INSTALL}/usr/bin/emumenus
+  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 }

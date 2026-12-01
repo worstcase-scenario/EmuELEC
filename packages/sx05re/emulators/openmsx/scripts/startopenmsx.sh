@@ -85,8 +85,7 @@ esac
 /usr/bin/openmsx \
   -command "${INIT_CMD}" \
   ${MACHINE_ARG} \
-  ${MEDIA} \
-  "${ROMFILE}"
+  ${ROM:+${MEDIA} "${ROMFILE}"}
 
 killall -9 gptokeyb 2>/dev/null
 killall -CONT emulationstation 2>/dev/null

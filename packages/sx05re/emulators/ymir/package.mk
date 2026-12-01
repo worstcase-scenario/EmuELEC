@@ -74,4 +74,6 @@ makeinstall_target() {
   mkdir -p ${INSTALL}/usr/bin
   cp apps/ymir-sdl3/ymir-sdl3 ${INSTALL}/usr/bin/
   cp ${PKG_DIR}/scripts/ymirstart.sh ${INSTALL}/usr/bin/
+  mkdir -p ${INSTALL}/usr/bin/emumenus
+  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 }

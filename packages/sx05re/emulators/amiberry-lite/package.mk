@@ -51,4 +51,6 @@ makeinstall_target() {
   mkdir -p "${INSTALL}/usr/config/emuelec/configs"
   ln -sf "/storage/.config/amiberry-lite" "${INSTALL}/usr/config/emuelec/configs/amiberry-lite"
 
+  mkdir -p ${INSTALL}/usr/bin/emumenus
+  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 }

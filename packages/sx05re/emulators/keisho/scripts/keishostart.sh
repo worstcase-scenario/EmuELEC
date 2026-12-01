@@ -22,8 +22,13 @@ read -r W H <<< "$(get_resolution)"
 setkey fullscreen_resolution "${W}x${H}"
 
 # Mali output has alpha < 1 -> make osd0 opaque (2 = None), restore after
+if [ -n "${1}" ]; then
+  GAME=("${1}")
+else
+  GAME=(--model1-rom-dir /storage/roms/model1 --model2-rom-dir /storage/roms/model2 --model3-rom-dir /storage/roms/model3)
+fi
 modetest -M meson -w 31:"pixel blend mode":2 >/dev/null 2>&1
-cd /usr/share/keisho && ./keisho --fullscreen --graphics-backend "${2:-vulkan}" ${EE_IRES:+--render-scale ${EE_IRES}} "${1}"
+cd /usr/share/keisho && ./keisho --fullscreen --graphics-backend "${2:-vulkan}" ${EE_IRES:+--render-scale ${EE_IRES}} "${GAME[@]}"
 RC=$?
 for ((i = 0; i < ${#OLD[@]}; i += 2)); do setkey "${OLD[@]:i:2}"; done
 modetest -M meson -w 31:"pixel blend mode":0 >/dev/null 2>&1

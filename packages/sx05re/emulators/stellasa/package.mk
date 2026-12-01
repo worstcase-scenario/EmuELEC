@@ -25,4 +25,6 @@ makeinstall_target() {
 mkdir -p ${INSTALL}/usr/bin
 cp -rf ${PKG_BUILD}/stella ${INSTALL}/usr/bin
 cp -rf ${PKG_DIR}/scripts/* ${INSTALL}/usr/bin
+  mkdir -p ${INSTALL}/usr/bin/emumenus
+  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 }

@@ -62,4 +62,6 @@ makeinstall_target() {
   mkdir -p ${INSTALL}/usr/config/emuelec/configs/gptokeyb
   cp -f ${PKG_DIR}/config/oricutron.gptk \
     ${INSTALL}/usr/config/emuelec/configs/gptokeyb/oricutron.gptk 2>/dev/null || :
+  mkdir -p ${INSTALL}/usr/bin/emumenus
+  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 }

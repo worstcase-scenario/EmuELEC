@@ -20,4 +20,6 @@ makeinstall_target() {
 
   cp -f ${PKG_DIR}/scripts/biginstinctstart.sh ${INSTALL}/usr/bin/biginstinctstart.sh
   chmod +x ${INSTALL}/usr/bin/biginstinctstart.sh
+  mkdir -p ${INSTALL}/usr/bin/emumenus
+  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 }

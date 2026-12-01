@@ -67,4 +67,6 @@ for dir in Cheats PPSSPP_STATE SAVEDATA TEXTURES; do
 done
     mkdir -p "${INSTALL}/usr/config/emuelec/configs"
     ln -sf "/storage/.config/ppsspp" "${INSTALL}/usr/config/emuelec/configs/ppsspp"
+  mkdir -p ${INSTALL}/usr/bin/emumenus
+  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 } 

@@ -42,7 +42,7 @@ export SDL_AUDIODRIVER=alsa
 # Mali VK_KHR_display outputs alpha=0 -> make osd0 opaque (2 = None)
 modetest -M meson -w 31:"pixel blend mode":2 >/dev/null 2>&1
 
-PPSSPPSDL --fullscreen "${ARG}"
+PPSSPPSDL --fullscreen ${ARG:+"${ARG}"}
 
 # Restore default (0 = Pre-multiplied)
 modetest -M meson -w 31:"pixel blend mode":0 >/dev/null 2>&1

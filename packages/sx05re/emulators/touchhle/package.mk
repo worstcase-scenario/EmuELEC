@@ -35,4 +35,6 @@ makeinstall_target() {
   cp -f ${PKG_BUILD}/touchHLE_default_options.txt ${INSTALL}/usr/config/touchhle/
   cp -f ${PKG_BUILD}/touchHLE_options.txt ${INSTALL}/usr/config/touchhle/
   chmod +x ${INSTALL}/usr/bin/*
+  mkdir -p ${INSTALL}/usr/bin/emumenus
+  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 }

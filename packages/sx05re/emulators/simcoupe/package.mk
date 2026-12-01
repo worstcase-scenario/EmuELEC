@@ -42,4 +42,6 @@ makeinstall_target() {
       "${INSTALL}/usr/config/emuelec/configs/gptokeyb/simcoupe.gptk"
   fi
 
+  mkdir -p ${INSTALL}/usr/bin/emumenus
+  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 }

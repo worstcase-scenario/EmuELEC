@@ -28,4 +28,6 @@ makeinstall_target() {
   cp bin/keisho ${PKG_BUILD}/data/games.xml ${INSTALL}/usr/share/keisho
   cp -r ${PKG_BUILD}/data/lang ${INSTALL}/usr/share/keisho
   cp ${PKG_DIR}/scripts/keishostart.sh ${INSTALL}/usr/bin
+  mkdir -p ${INSTALL}/usr/bin/emumenus
+  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 }

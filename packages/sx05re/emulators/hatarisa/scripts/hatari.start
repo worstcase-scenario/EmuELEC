@@ -70,7 +70,7 @@ elif [ `echo $1 | grep -i .cfg | wc -l` -eq 1 ]; then
   hatari --configfile "$1" >> $HATARI_LOG 2>&1
 # All other files
 else
-  hatari --configfile "$HATARI_TMP_CONFIG" --disk-a "$1" >> $HATARI_LOG 2>&1
+  hatari --configfile "$HATARI_TMP_CONFIG" ${1:+--disk-a "$1"} >> $HATARI_LOG 2>&1
 fi
 # Remove temporary dir
 rm -rf "$HATARI_TMP_DIR"

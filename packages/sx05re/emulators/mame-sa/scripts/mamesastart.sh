@@ -15,8 +15,12 @@ mkdir -p "$CONF"
 cd "$CONF" || exit 1
 
 export SDL_VIDEODRIVER=kmsdrm
-exec /usr/bin/mame-sa "$(basename "${ROM%.*}")" \
-  -rompath "$(dirname "$ROM")" \
+if [ -n "$ROM" ]; then
+  GAME=("$(basename "${ROM%.*}")" -rompath "$(dirname "$ROM")")
+else
+  GAME=(-rompath "/storage/roms/mame;/storage/roms/arcade;/storage/roms/fbneo;/storage/roms/neogeo;/storage/roms/cps1;/storage/roms/cps2;/storage/roms/cps3;/storage/roms/pgm2")
+fi
+exec /usr/bin/mame-sa "${GAME[@]}" \
   $VIDEO \
   -pluginspath "$SHARE/plugins" -languagepath "$SHARE/language" \
   -hashpath "$SHARE/hash"
