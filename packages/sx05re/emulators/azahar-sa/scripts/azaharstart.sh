@@ -7,12 +7,14 @@ export SDL_VIDEODRIVER=kmsdrm
 export XDG_CONFIG_HOME=/storage/.config
 export XDG_DATA_HOME=/storage/.config
 
-# ES internal resolution, only for this start: the old value is restored on exit
+# ES options, only for this start: the old values are restored on exit
 INI=/storage/.config/azahar-emu/sdl2-config.ini
-setres() { sed -i "/^\[Renderer\]/,/^\[/ s/^resolution_factor *=.*/resolution_factor = $1/" "${INI}"; }
-OLDRES=$(sed -n "/^\[Renderer\]/,/^\[/ s/^resolution_factor *= *//p" "${INI}" 2>/dev/null)
-[ -n "${EE_IRES}" ] && [ -f "${INI}" ] && setres "${EE_IRES}"
+setini() { sed -i "/^\[$1\]/,/^\[/ s/^$2 *=.*/$2 =${3:+ $3}/" "${INI}"; }
+OLD=()
+ovr() { [ -n "$3" ] && [ -f "${INI}" ] || return; OLD+=("$1" "$2" "$(sed -n "/^\[$1\]/,/^\[/ s/^$2 *= *//p" "${INI}")"); setini "$@"; }
+ovr Renderer resolution_factor "${EE_IRES}"
+ovr Layout layout_option "${EE_ASPECT}"
 gptokeyb azahar -c /emuelec/configs/gptokeyb/azahar.gptk &
 azahar --fullscreen "${1}" > /emuelec/logs/azahar.log 2>&1
-[ -n "${EE_IRES}" ] && [ -f "${INI}" ] && setres "${OLDRES}"
+for ((i = 0; i < ${#OLD[@]}; i += 3)); do setini "${OLD[@]:i:3}"; done
 killall gptokeyb

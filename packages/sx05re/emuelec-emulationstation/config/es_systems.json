@@ -4012,14 +4012,8 @@
           "name": "yabasanshiro",
           "cores": [
             {
-              "name": "yabasanshiroSA"
-            },
-            {
-              "name": "yabasanshiroSA1_5",
+              "name": "yabasanshiroSA_pirry",
               "default": true
-            },
-            {
-              "name": "yabasanshiroSA_pirry"
             },
             {
               "name": "yabasanshiroSA_pirryvk"
@@ -6534,6 +6528,14 @@
           "cores": [
             {
               "name": "azahar-sa"
+            }
+          ]
+        },
+        {
+          "name": "pocket-native",
+          "cores": [
+            {
+              "name": "pocket-native"
             }
           ]
         }

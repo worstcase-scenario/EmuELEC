@@ -10,7 +10,7 @@ PKG_SECTION="emuelec"
 PKG_LONGDESC="EmuELEC Meta Package"
 PKG_TOOLCHAIN="manual"
 
-PKG_EXPERIMENTAL="nestopiaCV quasi88 xmil np2kai hypseus-singe yabasanshiroSA_1_11 yabasanshiroSA_1_5 fbneoSA same_cdi ikemen-go" 
+PKG_EXPERIMENTAL="nestopiaCV quasi88 xmil np2kai hypseus-singe fbneoSA same_cdi ikemen-go" 
 PKG_EMUS="${LIBRETRO_CORES} desmume melonds advancemame PPSSPPSDL amiberry amiberry-lite hatarisa openbor dosbox-staging mupen64plus-nx mupen64plus-nx-alt scummvmsa stellasa solarus dosbox-pure pcsx_rearmed ecwolf potator freej2me duckstation flycastsa fmsx-libretro jzintv mupen64plussa xroar x16 simcoupe ti99sim oricutron eka2l1 bigpemu biginstinct memu ruffle tsugaru openmsx openmsx-ld touchhle dreamm basilisk2 mame-sa flycast-dojo steamlink"
 
 PKG_DEPENDS_TARGET+=" emuelec-tools ${PKG_EMUS} ${PKG_EXPERIMENTAL}"
@@ -64,7 +64,7 @@ if [ "${ARCH}" == "aarch64" ]; then
 
   if [ "${DEVICE}" == "Amlogic-old" ]; then
     #we disable some cores that are not working or work poorly on Amlogic-old
-    for discore in yabasanshiroSA_1_11 yabasanshiroSA_1_5 yabasanshiro same_cdi duckstation; do
+    for discore in yabasanshiro same_cdi duckstation; do
       PKG_DEPENDS_TARGET=$(echo ${PKG_DEPENDS_TARGET} | sed "s|${discore} | |")
     done
   fi
@@ -73,6 +73,10 @@ fi
 # Vulkan-only standalone emulators
 if [ "${DEVICE}" == "Amlogic-no" ]; then
 	PKG_DEPENDS_TARGET+=" azahar-sa"
+fi
+
+if [ "${DEVICE}" == "Amlogic-ng" ] || [ "${DEVICE}" == "Amlogic-no" ]; then
+	PKG_DEPENDS_TARGET+=" pocket-native"
 fi
 
 # We make sure MAME is the last package from EE to be built.

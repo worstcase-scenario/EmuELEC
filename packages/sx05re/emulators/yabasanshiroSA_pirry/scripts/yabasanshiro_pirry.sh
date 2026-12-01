@@ -21,7 +21,7 @@ if [ ! -z "${GAMEPADCONFIG}" ]; then
     echo -e "<?xml version=\"1.0\"?>\n<inputList>\n${GAMEPADCONFIG}\n</inputList>" > "${CFG}/input.cfg"
 fi
 
-[ -e "${CFG}/input.cfg" ] || cp -f /emuelec/configs/yabasanshiro1_5/input.cfg "${CFG}/input.cfg"
+[ -e "${CFG}/input.cfg" ] || cp -f /usr/config/emuelec/configs/yabasanshiro_pirry/input.cfg "${CFG}/input.cfg"
 
 HLEBIOS=$(get_ee_setting hlebios saturn "${ROMNAME}")
 
@@ -35,7 +35,7 @@ fi
 
 if [[ "$(get_ee_setting yabasanshiro_auto_gamepad)" == "1" ]]; then
   cp -f /storage/.emulationstation/es_input.cfg "${CFG}/input.cfg"
-  set_yabasanshiro_joy1_5.sh "${CFG}"
+  set_yabasanshiro_joy_pirry.sh "${CFG}"
 fi
 
 # Resolution from the ES game/system options; unset = the in-game menu setting
@@ -45,6 +45,15 @@ case "$(get_ee_setting yaba_resolution saturn "${ROMNAME}")" in
   original) RES="-r 3" ;; 720p) RES="-r 4" ;; 1080p) RES="-r 5" ;;
 esac
 
+# Aspect ratio from the ES game/system options; unset = the in-game menu setting
+ASPECT=""
+case "$(get_ee_setting yaba_aspect saturn "${ROMNAME}")" in
+  original) ASPECT="-ar 0" ;; 4:3) ASPECT="-ar 1" ;; 16:9) ASPECT="-ar 2" ;; full) ASPECT="-ar 3" ;;
+esac
+
+# FPS overlay from the ES option; unset = the in-game menu setting
+case "${EE_FPS}" in true) FPS="-fps 1" ;; false) FPS="-fps 0" ;; *) FPS="" ;; esac
+
 # Cartridge from the ES game/system options; unset = 4MB RAM
 CART=""
 case "$(get_ee_setting yaba_cart saturn "${ROMNAME}")" in
@@ -52,4 +61,4 @@ case "$(get_ee_setting yaba_cart saturn "${ROMNAME}")" in
 esac
 
 # We use { } to avoid SIGUSR signal showing text and messing up with the error handling
-{ ${BIN} ${RES} ${CART} -i "${1}" ${BIOS}; } > /emuelec/logs/emuelec.log 2>&1
+{ ${BIN} ${RES} ${ASPECT} ${FPS} ${CART} -i "${1}" ${BIOS}; } > /emuelec/logs/emuelec.log 2>&1

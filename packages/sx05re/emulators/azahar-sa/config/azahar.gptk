@@ -24,6 +24,7 @@ right_analog_down = mouse_movement_down
 right_analog_left = mouse_movement_left
 right_analog_right = mouse_movement_right
 r3 = mouse_left
+l3 = f9
 
 mouse_scale = 2048
 mouse_delay = 16

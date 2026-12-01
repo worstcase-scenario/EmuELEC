@@ -30,9 +30,17 @@ fi
 export XDG_CONFIG_HOME=/emuelec/configs
 export XDG_DATA_HOME=/storage/roms/dolphin
 
+# ES options, only for this start (command-line config layer)
+OPTS=(${EE_IRES:+-C Graphics.Settings.InternalResolution=${EE_IRES}} ${EE_FPS:+-C Graphics.Settings.ShowFPS=${EE_FPS}})
+case "${EE_ASPECT}" in
+	16:9)    OPTS+=(-C Graphics.Settings.AspectRatio=1 -C Graphics.Settings.wideScreenHack=true) ;;
+	4:3)     OPTS+=(-C Graphics.Settings.AspectRatio=2 -C Graphics.Settings.wideScreenHack=false) ;;
+	stretch) OPTS+=(-C Graphics.Settings.AspectRatio=3 -C Graphics.Settings.wideScreenHack=true) ;;
+esac
+
 if [ "${EE_DEVICE}" == "Amlogic-no" ]; then
-	 dolphin-emu-nogui -p drm ${EE_IRES:+-C Graphics.Settings.InternalResolution=${EE_IRES}} "${1}" 2>&1
+	 dolphin-emu-nogui -p drm "${OPTS[@]}" "${1}" 2>&1
 else
 	fbfix $( emuelec-utils getmainfb )
-	dolphin-emu-nogui -p fbdev ${EE_IRES:+-C Graphics.Settings.InternalResolution=${EE_IRES}} "${1}"
+	dolphin-emu-nogui -p fbdev "${OPTS[@]}" "${1}"
 fi

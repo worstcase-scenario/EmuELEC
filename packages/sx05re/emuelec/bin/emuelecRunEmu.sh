@@ -93,9 +93,11 @@ EMULATOR="${EMULATOR%% *}"  # until a space is found
 
 ROMNAME="${1}"
 BASEROMNAME="${ROMNAME##*/}"
-# ES "internal resolution" (1x..4x) for the standalone start scripts, empty = emulator setting
+# ES options for the standalone start scripts, empty = emulator setting
 EE_IRES=$(get_ee_setting internal_resolution "${PLATFORM}" "${BASEROMNAME}")
 export EE_IRES="${EE_IRES%x}"
+export EE_ASPECT=$(get_ee_setting aspect_ratio "${PLATFORM}" "${BASEROMNAME}")
+export EE_FPS=$(get_ee_setting show_fps "${PLATFORM}" "${BASEROMNAME}")
 GAMEFOLDER="${ROMNAME//${BASEROMNAME}}"
 
 KILLTHIS="none"
@@ -356,6 +358,9 @@ case ${PLATFORM} in
                 if [ "${EMU}" = "azahar-sa" ]; then
 				set_kill_keys "azahar"
 				RUNTHIS='${TBASH} azaharstart.sh "${ROMNAME}"'
+                elif [ "${EMU}" = "pocket-native" ]; then
+				set_kill_keys "pocket-native"
+				RUNTHIS='${TBASH} pocketnativestart.sh "${ROMNAME}"'
                 fi
                 ;;
 		"dreamm")
@@ -498,13 +503,7 @@ case ${PLATFORM} in
         fi
      	;;
 		"saturn")
-        if [ "${EMU}" = "yabasanshiroSA" ]; then
-            set_kill_keys "yabasanshiro"
-            RUNTHIS='yabasanshiro.sh "${ROMNAME}"'
-        elif [ "${EMU}" = "yabasanshiroSA1_5" ]; then
-		        set_kill_keys "yabasanshiro1_5"
-            	RUNTHIS='yabasanshiro1_5.sh "${ROMNAME}"'
-        elif [ "${EMU}" = "yabasanshiroSA_pirry" ]; then
+        if [ "${EMU}" = "yabasanshiroSA_pirry" ]; then
             set_kill_keys "yabasanshiro_pirry"
             RUNTHIS='yabasanshiro_pirry.sh "${ROMNAME}"'
         elif [ "${EMU}" = "yabasanshiroSA_pirryvk" ]; then
@@ -763,7 +762,7 @@ fi
 
 # These emus do not like to be killed by gptokeyb
 case "${EMU}" in
-    "dolphin" | "mamesa" | "mamesa-gles" | "Chocolate-Doom" | "yabasanshiroSA" | "yabasanshiroSA1_5" | "yabasanshiroSA_pirry" | "yabasanshiroSA_pirryvk" | *"scummvm_libretro"* | *"ikemen"* | *"jzintv"*)
+    "dolphin" | "mamesa" | "mamesa-gles" | "Chocolate-Doom" | "yabasanshiroSA_pirry" | "yabasanshiroSA_pirryvk" | *"scummvm_libretro"* | *"ikemen"* | *"jzintv"*)
         ret_error="0"
         ;;
 esac

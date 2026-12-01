@@ -1,0 +1,30 @@
+diff --git a/yabause/src/retro_arena/main.cpp b/yabause/src/retro_arena/main.cpp
+index b4574ac..1747e44 100644
+--- a/yabause/src/retro_arena/main.cpp
++++ b/yabause/src/retro_arena/main.cpp
+@@ -228,6 +228,7 @@ int g_resolution_cli = 0; /* -r given: overrides the per-game config */
+ int g_cart_type = CART_DRAM32MBIT; /* -c: 0 none, 6 1MB DRAM, 7 4MB DRAM */
+ int g_rotate_resolution_mode = 0;
+ int g_keep_aspect_rate = 0;
++int g_fps_cli = -1; /* -fps given: overrides "Show Fps" */
+ int g_aspect_cli = -1; /* -ar given: overrides the per-game "Aspect rate" */
+ int g_scsp_sync = 1;
+ int g_frame_skip = 1;
+@@ -518,6 +519,7 @@ int yabauseinit()
+     int c_fa = pre.getIntGlobal("Show Fps", -1);
+     if (c_fa < 0) c_fa = pre.getIntGlobal("show fps", 0);
+     g_EnagleFPS = (c_fa != 0);
++    if (g_fps_cli >= 0) g_EnagleFPS = g_fps_cli;
+     /* System language from the game config or default.config, English otherwise. */
+     int sp = pre.getIntGlobal("system language", 0);
+     if (sp < 0 || sp > 5) sp = 0;
+@@ -757,6 +759,9 @@ int main(int argc, char** argv)
+     }
+ 		else if(( x == "-rr" || x == "--rotate_resolution_mode") && (i+1<all_args.size() ) ) {
+       g_rotate_resolution_mode = std::stoi( all_args[i+1] );
++    }
++		else if(( x == "-fps" || x == "--show_fps") && (i+1<all_args.size() ) ) {
++      g_fps_cli = g_EnagleFPS = (std::stoi( all_args[i+1] ) != 0);
+     }
+ 		else if(( x == "-ar" || x == "--aspect_rate") && (i+1<all_args.size() ) ) {
+       g_aspect_cli = std::stoi( all_args[i+1] );

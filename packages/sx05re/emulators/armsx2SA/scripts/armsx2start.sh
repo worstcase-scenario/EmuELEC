@@ -37,13 +37,20 @@ fi
 # Controller bindings from the connected pads (disable with armsx2_auto_gamepad=0)
 [ "$(get_ee_setting armsx2_auto_gamepad)" != "0" ] && set_armsx2_joy.sh
 
-# ES internal resolution, only for this start: the old value is restored on exit
+# ES options, only for this start: the old values are restored on exit
 INI="${CONF_DIR}/inis/PCSX2.ini"
-setres() { sed -i "/^\[EmuCore\/GS\]/,/^\[/ s/^upscale_multiplier *=.*/upscale_multiplier = $1/" "${INI}"; }
-OLDRES=$(sed -n "/^\[EmuCore\/GS\]/,/^\[/ s/^upscale_multiplier *= *//p" "${INI}")
-[ -n "${EE_IRES}" ] && setres "${EE_IRES}"
+setini() { sed -i "\%^\[$1\]%,\%^\[% s|^$2 *=.*|$2 = $3|" "${INI}"; }
+OLD=()
+ovr() { [ -n "$3" ] || return; OLD+=("$1" "$2" "$(sed -n "\%^\[$1\]%,\%^\[% s|^$2 *= *||p" "${INI}")"); setini "$@"; }
+ovr EmuCore/GS upscale_multiplier "${EE_IRES}"
+ovr EmuCore/GS OsdShowFPS "${EE_FPS}"
+case "${EE_ASPECT}" in
+    16:9)    ovr EmuCore/GS AspectRatio "16:9"; ovr EmuCore EnableWideScreenPatches true ;;
+    4:3)     ovr EmuCore/GS AspectRatio "4:3"; ovr EmuCore EnableWideScreenPatches false ;;
+    stretch) ovr EmuCore/GS AspectRatio "Stretch" ;;
+esac
 
 /usr/share/armsx2SA/armsx2-sdl "${ROM}"
 RC=$?
-[ -n "${EE_IRES}" ] && [ -n "${OLDRES}" ] && setres "${OLDRES}"
+for ((i = 0; i < ${#OLD[@]}; i += 3)); do [ -n "${OLD[i+2]}" ] && setini "${OLD[@]:i:3}"; done
 exit ${RC}

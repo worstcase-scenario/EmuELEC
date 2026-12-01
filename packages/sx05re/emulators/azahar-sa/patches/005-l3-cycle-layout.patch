@@ -1,0 +1,35 @@
+diff --git a/src/citra_sdl/emu_window/emu_window_sdl2.cpp b/src/citra_sdl/emu_window/emu_window_sdl2.cpp
+index 071ed9f..6dbc630 100644
+--- a/src/citra_sdl/emu_window/emu_window_sdl2.cpp
++++ b/src/citra_sdl/emu_window/emu_window_sdl2.cpp
+@@ -11,6 +11,7 @@
+ #include "citra_sdl/emu_window/emu_window_sdl2.h"
+ #include "common/logging/log.h"
+ #include "common/scm_rev.h"
++#include "common/settings.h"
+ #include "core/core.h"
+ #include "input_common/keyboard.h"
+ #include "input_common/main.h"
+@@ -70,6 +71,22 @@ void EmuWindow_SDL2::OnFingerUp() {
+ }
+ 
+ void EmuWindow_SDL2::OnKeyEvent(int key, u8 state) {
++    // F9 (L3 via gptokeyb) cycles the screen layout, skipping separate windows and custom
++    if (key == SDL_SCANCODE_F9) {
++        if (state == SDL_PRESSED) {
++            static constexpr Settings::LayoutOption order[] = {
++                Settings::LayoutOption::Default, Settings::LayoutOption::SingleScreen,
++                Settings::LayoutOption::LargeScreen, Settings::LayoutOption::SideScreen,
++                Settings::LayoutOption::HybridScreen};
++            const auto cur = Settings::values.layout_option.GetValue();
++            std::size_t i = 0;
++            while (i < std::size(order) && order[i] != cur)
++                i++;
++            Settings::values.layout_option.SetValue(order[(i + 1) % std::size(order)]);
++            OnResize();
++        }
++        return;
++    }
+     if (state == SDL_PRESSED) {
+         InputCommon::GetKeyboard()->PressKey(key);
+     } else if (state == SDL_RELEASED) {

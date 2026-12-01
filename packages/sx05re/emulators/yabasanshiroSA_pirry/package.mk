@@ -6,7 +6,7 @@ PKG_ARCH="aarch64"
 PKG_LICENSE="GPLv2"
 PKG_SITE="https://github.com/pirrypirrypirry/yabasanshiro-pirry"
 PKG_URL="${PKG_SITE}.git"
-PKG_DEPENDS_TARGET="toolchain SDL2 boost openal-soft ${OPENGLES} zlib yabasanshiroSA_1_5"
+PKG_DEPENDS_TARGET="toolchain SDL2 boost openal-soft ${OPENGLES} zlib"
 PKG_LONGDESC="yabasanshiro-pirry, optimized Yaba Sanshiro 2 (retro_arena, GLES)"
 PKG_TOOLCHAIN="cmake-make"
 GET_HANDLER_SUPPORT="git"
@@ -41,4 +41,6 @@ makeinstall_target() {
   mkdir -p ${INSTALL}/usr/bin
   cp -a ${PKG_BUILD}/src/retro_arena/yabasanshiro ${INSTALL}/usr/bin/yabasanshiro_pirry
   cp -a ${PKG_DIR}/scripts/* ${INSTALL}/usr/bin
+  mkdir -p ${INSTALL}/usr/config/emuelec/configs/yabasanshiro_pirry
+  cp ${PKG_DIR}/config/input.cfg ${INSTALL}/usr/config/emuelec/configs/yabasanshiro_pirry
 }
