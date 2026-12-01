@@ -4045,6 +4045,20 @@
       ]
     },
     {
+      "name": "emumenus",
+      "fullname": "Emulator Menus",
+      "manufacturer": "EmuELEC",
+      "release": "2017",
+      "hardware": "Amlogic",
+      "path": "/usr/bin/emumenus",
+      "platform": "emumenus",
+      "theme": "emulators",
+      "command": "emuelecRunApp.sh %ROM% -P%SYSTEM%",
+      "extensions": [
+        ".sh"
+      ]
+    },
+    {
       "name": "ikemen",
       "fullname": "ikemen",
       "manufacturer": "Ports",
