@@ -21,11 +21,6 @@
 		<desc>Atari Jaguar emulator - main menu</desc>
 	</game>
 	<game>
-		<path>./DOSBox Staging.sh</path>
-		<name>DOSBox Staging</name>
-		<desc>DOS emulator - DOS prompt</desc>
-	</game>
-	<game>
 		<path>./DuckStation.sh</path>
 		<name>DuckStation</name>
 		<desc>PlayStation emulator - fullscreen UI</desc>

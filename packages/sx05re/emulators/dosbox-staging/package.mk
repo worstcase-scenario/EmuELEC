@@ -29,6 +29,4 @@ post_makeinstall_target() {
   mkdir -p ${INSTALL}/usr/config/dosbox
   cp -a ${PKG_DIR}/scripts/* ${INSTALL}/usr/bin/
   cp -a ${PKG_DIR}/config/* ${INSTALL}/usr/config/dosbox/
-  mkdir -p ${INSTALL}/usr/bin/emumenus
-  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 }
