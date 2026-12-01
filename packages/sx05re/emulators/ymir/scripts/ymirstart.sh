@@ -22,25 +22,13 @@ ymir_set() { # section key value
 ee() { get_ee_setting "$1" saturn "${ROMNAME}"; }
 ROMNAME="$(basename "${1}")"
 
-case "$(ee ymir_fsres)" in
-  720p) W=1280; H=720 ;; 1080p) W=1920; H=1080 ;; *) W=0; H=0 ;;
-esac
-if [ "${W}" -gt 0 ]; then
-  ymir_set Video.FullScreenMode Borderless false
-  ymir_set Video.FullScreenMode Width ${W}
-  ymir_set Video.FullScreenMode Height ${H}
-  ymir_set Video.FullScreenMode PixelFormat '"XRGB8888"'
-  ymir_set Video.FullScreenMode RefreshRate 60.0
-  ymir_set Video.FullScreenMode PixelDensity 1.0
-else
-  ymir_set Video.FullScreenMode Borderless true
-fi
+ymir_set Video.FullScreenMode Borderless true
 
 A="$(ee ymir_aspect)"
 case "${A}" in
   auto) ymir_set Video ForceAspectRatio false ;;
   4:3|3:2|16:10|16:9) ymir_set Video ForceAspectRatio true; ymir_set Video ForcedAspect "\"${A}\"" ;;
-  *) ymir_set Video ForceAspectRatio true; ymir_set Video ForcedAspect '"4:3"' ;;
+  *) ;;
 esac
 
 R="$(ee ymir_rotation)"
