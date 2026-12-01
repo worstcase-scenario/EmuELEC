@@ -91,11 +91,6 @@
 		<desc>Atari 2600 emulator - launcher and options</desc>
 	</game>
 	<game>
-		<path>./TI99Sim.sh</path>
-		<name>TI99Sim</name>
-		<desc>TI-99/4A emulator - boots to the title screen</desc>
-	</game>
-	<game>
 		<path>./Vita3K.sh</path>
 		<name>Vita3K</name>
 		<desc>PS Vita emulator - main menu</desc>

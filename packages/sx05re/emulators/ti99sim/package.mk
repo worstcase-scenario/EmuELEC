@@ -26,6 +26,5 @@ makeinstall_target() {
    
     cp ${PKG_DIR}/scripts/ti99sdlstart.sh ${INSTALL}/usr/bin/ti99sdlstart.sh
     chmod +x ${INSTALL}/usr/bin/ti99sdlstart.sh
-    mkdir -p ${INSTALL}/usr/bin/emumenus
-    cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
-}
+	
+					}
