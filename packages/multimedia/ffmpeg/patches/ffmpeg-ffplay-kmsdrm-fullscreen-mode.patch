@@ -1,0 +1,18 @@
+--- a/fftools/ffplay.c
++++ b/fftools/ffplay.c
+@@ -3748,6 +3748,15 @@
+             flags |= SDL_WINDOW_BORDERLESS;
+         else
+             flags |= SDL_WINDOW_RESIZABLE;
++        if (is_full_screen) {
++            /* KMSDRM sets the output mode closest to the size the window is
++               created with; use the current mode instead of 640x480 */
++            SDL_DisplayMode dm;
++            if (SDL_GetDesktopDisplayMode(0, &dm) == 0) {
++                default_width  = dm.w;
++                default_height = dm.h;
++            }
++        }
+         window = SDL_CreateWindow(program_name, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, default_width, default_height, flags);
+         SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
+         if (window) {
