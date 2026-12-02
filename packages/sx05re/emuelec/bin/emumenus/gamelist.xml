@@ -3,91 +3,91 @@
 	<game>
 		<path>./Amiberry.sh</path>
 		<name>Amiberry</name>
-		<desc>Amiga emulator - configuration GUI</desc>
+		<desc>Amiga emulator. Opens directly in the configuration GUI.</desc>
 	</game>
 	<game>
 		<path>./Amiberry Lite.sh</path>
 		<name>Amiberry Lite</name>
-		<desc>Amiga emulator (lite) - configuration GUI</desc>
+		<desc>Amiga emulator (lite). Opens directly in the configuration GUI.</desc>
 	</game>
 	<game>
 		<path>./BigInstinct.sh</path>
 		<name>BigInstinct</name>
-		<desc>Killer Instinct arcade emulator - main menu</desc>
+		<desc>Killer Instinct arcade emulator. Opens directly in the main menu.</desc>
 	</game>
 	<game>
 		<path>./BigPEmu.sh</path>
 		<name>BigPEmu</name>
-		<desc>Atari Jaguar emulator - main menu</desc>
+		<desc>Atari Jaguar emulator. Opens directly in the main menu.</desc>
 	</game>
 	<game>
 		<path>./DuckStation.sh</path>
 		<name>DuckStation</name>
-		<desc>PlayStation emulator - fullscreen UI</desc>
+		<desc>PlayStation emulator. Opens directly in the fullscreen UI with all settings.</desc>
 	</game>
 	<game>
 		<path>./Flycast Dojo.sh</path>
 		<name>Flycast Dojo</name>
-		<desc>Dreamcast/Naomi emulator with netplay - GUI</desc>
+		<desc>Dreamcast/Naomi emulator with netplay. Opens directly in the GUI.</desc>
 	</game>
 	<game>
 		<path>./Flycast.sh</path>
 		<name>Flycast</name>
-		<desc>Dreamcast/Naomi/Atomiswave emulator - GUI</desc>
+		<desc>Dreamcast/Naomi/Atomiswave emulator. Opens directly in the GUI.</desc>
 	</game>
 	<game>
 		<path>./Hatari.sh</path>
 		<name>Hatari</name>
-		<desc>Atari ST emulator - boots to GEM, F12 opens the menu</desc>
+		<desc>Atari ST emulator. Starts without a disk. SELECT opens the options menu; D-pad moves, A confirms, B goes back.</desc>
 	</game>
 	<game>
 		<path>./Keisho.sh</path>
 		<name>Keisho</name>
-		<desc>Sega Model 1/2/3 emulator - game list and settings</desc>
+		<desc>Sega Model 1/2/3 emulator. Opens directly in the game list with the settings.</desc>
 	</game>
 	<game>
 		<path>./MAME.sh</path>
 		<name>MAME</name>
-		<desc>MAME standalone - machine selection and settings</desc>
+		<desc>MAME standalone. Opens directly in the machine selection, which also holds the settings.</desc>
 	</game>
 	<game>
 		<path>./Oricutron.sh</path>
 		<name>Oricutron</name>
-		<desc>Oric emulator - boots to BASIC, F1 opens the menu</desc>
+		<desc>Oric emulator. Boots to BASIC. L1 opens the Oricutron menu.</desc>
 	</game>
 	<game>
 		<path>./PPSSPP.sh</path>
 		<name>PPSSPP</name>
-		<desc>PSP emulator - main menu</desc>
+		<desc>PSP emulator. Opens directly in the main menu.</desc>
 	</game>
 	<game>
 		<path>./ScummVM.sh</path>
 		<name>ScummVM</name>
-		<desc>ScummVM - launcher and options</desc>
+		<desc>ScummVM. Opens directly in the launcher; the settings are under Options.</desc>
 	</game>
 	<game>
 		<path>./SimCoupe.sh</path>
 		<name>SimCoupe</name>
-		<desc>SAM Coupe emulator - boots to BASIC, F10 opens the options</desc>
+		<desc>SAM Coupe emulator. Boots to BASIC. L1 opens the options.</desc>
 	</game>
 	<game>
 		<path>./Stella.sh</path>
 		<name>Stella</name>
-		<desc>Atari 2600 emulator - launcher and options</desc>
+		<desc>Atari 2600 emulator. Opens the launcher. D-pad moves, A selects, B goes back, X switches between file list and buttons (Options).</desc>
 	</game>
 	<game>
 		<path>./Vita3K.sh</path>
 		<name>Vita3K</name>
-		<desc>PS Vita emulator - main menu</desc>
+		<desc>PS Vita emulator. Opens directly in the main menu.</desc>
 	</game>
 	<game>
 		<path>./Ymir.sh</path>
 		<name>Ymir</name>
-		<desc>Sega Saturn emulator - GUI</desc>
+		<desc>Sega Saturn emulator. SELECT opens the settings; from there the menus work with the gamepad.</desc>
 	</game>
 	<game>
 		<path>./openMSX.sh</path>
 		<name>openMSX</name>
-		<desc>MSX emulator - boots to BASIC</desc>
+		<desc>MSX emulator. Boots to BASIC. The right stick moves the mouse pointer; at the top edge the menu bar appears, L3 clicks.</desc>
 	</game>
 </gameList>
