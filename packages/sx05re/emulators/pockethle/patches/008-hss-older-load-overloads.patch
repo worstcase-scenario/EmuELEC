@@ -1,0 +1,35 @@
+--- a/crates/pocket-winceapi/src/hss.rs
++++ b/crates/pocket-winceapi/src/hss.rs
+@@ -46,6 +46,11 @@
+     d.register_handler(dll, "?load@hssMusic@@QAAHPBG@Z", load_music);
+     d.register_handler(dll, "?load@hssMusic@@QAAHPAX_N@Z", load_music);
+     d.register_handler(dll, "?load@hssSound@@QAAHPAUHINSTANCE__@@K@Z", load_sound);
++    // Older HSS builds (Ancient Evil): `load(void*, unsigned, unsigned)` from
++    // memory and `load(const wchar_t*, unsigned)` from a file.
++    d.register_handler(dll, "?load@hssSound@@QAAHPAXII@Z", load_sound);
++    d.register_handler(dll, "?load@hssSound@@QAAHPBGI@Z", load_sound);
++    d.register_handler(dll, "?pan@hssSound@@QAAXI@Z", ignore_pan);
+     d.register_handler(dll, "?load@hssMusic@@QAAHPAUHINSTANCE__@@K@Z", load_music);
+     d.register_handler(dll, "?suspend@hssSpeaker@@QAAXXZ", suspend_speaker);
+     d.register_handler(dll, "?resume@hssSpeaker@@QAAXXZ", resume_speaker);
+@@ -248,6 +253,11 @@
+ /// `int hssSound::load(const wchar_t* path)` and the `void*, bool`
+ /// overload. Native HSS returns zero on success and negative error codes;
+ /// playback returns a channel index (also possibly zero), not a boolean.
++/// `void hssSound::pan(unsigned)`: stereo position is not modelled.
++fn ignore_pan(_ctx: &mut CallCtx<'_>) -> Result<DispatchOutcome, KernelError> {
++    Ok(DispatchOutcome::ReturnedR0(0))
++}
++
+ fn load_sound(ctx: &mut CallCtx<'_>) -> Result<DispatchOutcome, KernelError> {
+     load_clip(ctx, "hssSound")
+ }
+@@ -269,7 +279,7 @@
+     if arg == 0 && !resource {
+         return Ok(DispatchOutcome::ReturnedR0((-10i32) as u32));
+     }
+-    let memory = matches!(&ctx.thunk.binding, pocket_pe::ImportBinding::Name(name) if name.contains("PAX_N"));
++    let memory = matches!(&ctx.thunk.binding, pocket_pe::ImportBinding::Name(name) if name.contains("PAX_N") || name.contains("PAXII"));
+     let path = if resource {
+         format!("resource:{arg:08x}:{}:{}", kind, ctx.arg_u32(2)? & 0xffff)
+     } else if memory {

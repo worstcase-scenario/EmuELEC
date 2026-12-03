@@ -1,0 +1,28 @@
+--- a/frontends/pocket-cli/src/archive.rs
++++ b/frontends/pocket-cli/src/archive.rs
+@@ -979,7 +979,11 @@
+             .file_name()
+             .map(|name| format!("\\SD Card\\{}", name.to_string_lossy()))
+     } else {
+-        None
++        // Report the real install path so games find data next to the EXE.
++        exe_path.strip_prefix(tmp.path()).ok().map(|rel| {
++            let rel = rel.to_string_lossy().replace('/', "\\");
++            format!("\\Application\\{rel}")
++        })
+     };
+     Ok(Launcher {
+         exe: exe_path,
+@@ -1100,7 +1104,11 @@
+             .file_name()
+             .map(|name| format!("\\SD Card\\{}", name.to_string_lossy()))
+     } else {
+-        None
++        // Report the real install path so games find data next to the EXE.
++        exe_path.strip_prefix(tmp.path()).ok().map(|rel| {
++            let rel = rel.to_string_lossy().replace('/', "\\");
++            format!("\\Application\\{rel}")
++        })
+     };
+     Ok(Launcher {
+         exe: exe_path,
