@@ -24,7 +24,7 @@ mkdir -p /storage/.cache/dolphin-emu
 
 AUTOGP=$(get_ee_setting dolphin_auto_gamepad)
 if [[ "${AUTOGP}" != "0" ]]; then
-	set_dolphin_joy.sh
+	DOLPHIN_WIIMOTE=$(get_ee_setting dolphin_wiimote wii "$(basename "${1}")") set_dolphin_joy.sh
 fi
 
 export XDG_CONFIG_HOME=/emuelec/configs

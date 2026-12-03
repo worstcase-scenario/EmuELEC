@@ -243,6 +243,25 @@ if [[ "${BTN_SWAP_AB}" == "1" ]]; then
   WII_DOLPHIN_BUTTONS[b]="Buttons/B"
 fi
 
+# Wii controller from ES (dolphin.sh): classic (default) or sideways Wiimote
+WII_PREFIX="Classic/"
+if [[ "${DOLPHIN_WIIMOTE}" == "sideways" ]]; then
+  WII_PREFIX=""
+  WII_DOLPHIN_BUTTONS=(
+    [dpleft]="D-Pad/Left"
+    [dpright]="D-Pad/Right"
+    [dpup]="D-Pad/Up"
+    [dpdown]="D-Pad/Down"
+    [a]="Buttons/1"
+    [b]="Buttons/2"
+    [x]="Buttons/B"
+    [y]="Buttons/A"
+    [start]="Buttons/+"
+    [back]="Buttons/-"
+    [guide]="Buttons/Home"
+  )
+fi
+
 declare -A WII_DOLPHIN_STICKS=(
   ["leftx,0"]="Left Stick/Left"
   ["leftx,1"]="Left Stick/Right"
@@ -322,7 +341,12 @@ set_pad() {
 
   echo "[Wiimote${1}]" >> ${WII_CONFIG}
   echo "Device = evdev/${JOY_INDEX}/${JOY_NAME}" >> ${WII_CONFIG}
-  echo "Extension = Classic" >> ${WII_CONFIG}
+  if [[ "${DOLPHIN_WIIMOTE}" == "sideways" ]]; then
+    echo "Extension = None" >> ${WII_CONFIG}
+    echo "Options/Sideways Wiimote = True" >> ${WII_CONFIG}
+  else
+    echo "Extension = Classic" >> ${WII_CONFIG}
+  fi
   echo "Source = 1" >> ${WII_CONFIG}
 
   build_evdev_maps "${2}"
@@ -370,8 +394,8 @@ set_pad() {
       # Wii CREATE BUTTON MAPS (inlcuding hats).
       local WII_INDEX="${WII_DOLPHIN_BUTTONS[${BUTTON_INDEX}]}"
       if [[ ! -z "${WII_INDEX}" ]]; then
-        [[ ! -z "${VAL}" ]] && echo "Classic/${WII_INDEX} = \`${VAL}\`" >> ${WII_CONFIG_TMP}
-        [[ ! -z "${AXIS}" ]] && echo "Classic/${WII_INDEX} = \`Axis ${AXIS}${HALF:--+}\`" >> ${WII_CONFIG_TMP}
+        [[ ! -z "${VAL}" ]] && echo "${WII_PREFIX}${WII_INDEX} = \`${VAL}\`" >> ${WII_CONFIG_TMP}
+        [[ ! -z "${AXIS}" ]] && echo "${WII_PREFIX}${WII_INDEX} = \`Axis ${AXIS}${HALF:--+}\`" >> ${WII_CONFIG_TMP}
       fi
 
       # Create Axis Maps (GC and Wii)
@@ -380,8 +404,10 @@ set_pad() {
           leftx|lefty|rightx|righty)
             echo "${GC_DOLPHIN_STICKS[${BUTTON_INDEX},0]} = \`Axis ${AXIS}${NEG}\`" >> ${CONFIG_TMP}
             echo "${GC_DOLPHIN_STICKS[${BUTTON_INDEX},1]} = \`Axis ${AXIS}${POS}\`" >> ${CONFIG_TMP}
-            echo "Classic/${WII_DOLPHIN_STICKS[${BUTTON_INDEX},0]} = \`Axis ${AXIS}${NEG}\`" >> ${WII_CONFIG_TMP}
-            echo "Classic/${WII_DOLPHIN_STICKS[${BUTTON_INDEX},1]} = \`Axis ${AXIS}${POS}\`" >> ${WII_CONFIG_TMP}
+            if [[ -n "${WII_PREFIX}" ]]; then
+              echo "Classic/${WII_DOLPHIN_STICKS[${BUTTON_INDEX},0]} = \`Axis ${AXIS}${NEG}\`" >> ${WII_CONFIG_TMP}
+              echo "Classic/${WII_DOLPHIN_STICKS[${BUTTON_INDEX},1]} = \`Axis ${AXIS}${POS}\`" >> ${WII_CONFIG_TMP}
+            fi
             ;;
         esac
       fi
