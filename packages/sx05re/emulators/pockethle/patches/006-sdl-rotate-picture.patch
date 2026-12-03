@@ -1,0 +1,129 @@
+--- a/frontends/pocket-cli/src/sdl_display.rs
++++ b/frontends/pocket-cli/src/sdl_display.rs
+@@ -1,6 +1,7 @@
+ //! Fullscreen SDL2 presenter for KMSDRM/fbdev hosts without X11/Wayland.
+ //! Gamepad controls use the shared launcher bindings; the right stick
+-//! drives a stylus cursor and R3 taps with it. Select+Start quits.
++//! drives a stylus cursor and R3 taps with it. Select+Start quits,
++//! Select+L1/R1 turns the picture for games drawn sideways.
+ 
+ use std::collections::BTreeMap;
+ use std::time::{Duration, Instant};
+@@ -34,6 +35,8 @@
+     creator: TextureCreator<WindowContext>,
+     texture: Option<(Texture, u32, u32)>,
+     dst: Rect,
++    scale: f32,
++    turns: u8,
+     bindings: BTreeMap<String, GuestButton>,
+     gizmondo: bool,
+     axes: BTreeMap<&'static str, bool>,
+@@ -100,6 +103,8 @@
+             creator,
+             texture: None,
+             dst: Rect::new(0, 0, width, height),
++            scale: 1.0,
++            turns: 0,
+             bindings,
+             gizmondo,
+             axes: BTreeMap::new(),
+@@ -120,9 +125,25 @@
+ 
+     fn layout(&mut self, w: u32, h: u32) {
+         let (ow, oh) = self.canvas.output_size().unwrap_or((w, h));
+-        let scale = (ow as f32 / w as f32).min(oh as f32 / h as f32);
+-        let (dw, dh) = ((w as f32 * scale) as u32, (h as f32 * scale) as u32);
+-        self.dst = Rect::new(((ow - dw) / 2) as i32, ((oh - dh) / 2) as i32, dw, dh);
++        let (rw, rh) = if self.turns % 2 == 1 { (h, w) } else { (w, h) };
++        self.scale = (ow as f32 / rw as f32).min(oh as f32 / rh as f32);
++        let (dw, dh) = ((w as f32 * self.scale) as u32, (h as f32 * self.scale) as u32);
++        self.dst = Rect::new((ow as i32 - dw as i32) / 2, (oh as i32 - dh as i32) / 2, dw, dh);
++    }
++
++    /// Guest pixel -> screen pixel, honouring the picture rotation.
++    fn to_screen(&self, x: f32, y: f32) -> (i32, i32) {
++        let (w, h) = self.fb_size();
++        let (rx, ry) = rotate((x - w as f32 / 2.0) * self.scale, (y - h as f32 / 2.0) * self.scale, self.turns);
++        let c = self.dst.center();
++        (c.x() + rx as i32, c.y() + ry as i32)
++    }
++
++    fn to_guest(&self, x: i32, y: i32) -> (f32, f32) {
++        let (w, h) = self.fb_size();
++        let c = self.dst.center();
++        let (gx, gy) = rotate((x - c.x()) as f32, (y - c.y()) as f32, 4 - self.turns);
++        (gx / self.scale + w as f32 / 2.0, gy / self.scale + h as f32 / 2.0)
+     }
+ 
+     pub fn gpu_source(&self) -> Option<pocket_core::winceapi::gles::SharedContextSource> {
+@@ -144,6 +165,15 @@
+         match control {
+             "Select" => self.select = down,
+             "Start" => self.start = down,
++            "LeftTrigger" | "RightTrigger" if self.select => {
++                if down {
++                    self.turns = (self.turns + if control == "RightTrigger" { 1 } else { 3 }) % 4;
++                    let (w, h) = self.fb_size();
++                    self.layout(w, h);
++                    self.cursor_dirty = true;
++                }
++                return;
++            }
+             _ => {}
+         }
+         let Some(button) = self.bindings.get(control).copied() else {
+@@ -244,9 +274,7 @@
+                     Axis::TriggerRight => self.axis("RightTrigger2", value >= AXIS_ON, out),
+                 },
+                 Event::MouseMotion { x, y, .. } => {
+-                    let (w, h) = self.fb_size();
+-                    let fx = (x - self.dst.x()) as f32 * w as f32 / self.dst.width() as f32;
+-                    let fy = (y - self.dst.y()) as f32 * h as f32 / self.dst.height() as f32;
++                    let (fx, fy) = self.to_guest(x, y);
+                     self.move_cursor(fx, fy, out);
+                 }
+                 Event::MouseButtonDown { mouse_btn: MouseButton::Left, .. } => self.touch(true, out),
+@@ -261,8 +289,9 @@
+         let (ax, ay) = (dead(self.aim.0), dead(self.aim.1));
+         if ax != 0.0 || ay != 0.0 {
+             let speed = self.fb_size().0 as f32 * 1.2 * dt;
++            let (dx, dy) = rotate(ax, ay, 4 - self.turns);
+             let (cx, cy) = self.cursor;
+-            self.move_cursor(cx + ax * speed, cy + ay * speed, out);
++            self.move_cursor(cx + dx * speed, cy + dy * speed, out);
+         }
+         true
+     }
+@@ -293,10 +322,12 @@
+         texture.update(None, &frame.pixels, w as usize * 2)?;
+         self.canvas.set_draw_color(Color::BLACK);
+         self.canvas.clear();
+-        self.canvas.copy(texture, None, self.dst).map_err(|e| anyhow!(e))?;
++        let angle = self.turns as f64 * 90.0;
++        self.canvas
++            .copy_ex(texture, None, self.dst, angle, None, false, false)
++            .map_err(|e| anyhow!(e))?;
+         if self.cursor_visible {
+-            let sx = self.dst.x() + (self.cursor.0 * self.dst.width() as f32 / w as f32) as i32;
+-            let sy = self.dst.y() + (self.cursor.1 * self.dst.height() as f32 / h as f32) as i32;
++            let (sx, sy) = self.to_screen(self.cursor.0, self.cursor.1);
+             self.canvas.set_draw_color(if self.touching { Color::RED } else { Color::WHITE });
+             let _ = self.canvas.fill_rect(Rect::new(sx - 8, sy - 1, 17, 3));
+             let _ = self.canvas.fill_rect(Rect::new(sx - 1, sy - 8, 3, 17));
+@@ -334,6 +365,16 @@
+     }
+ }
+ 
++/// Rotate a vector by `turns` quarter turns clockwise (screen axes, y down).
++fn rotate(x: f32, y: f32, turns: u8) -> (f32, f32) {
++    match turns % 4 {
++        0 => (x, y),
++        1 => (-y, x),
++        2 => (-x, -y),
++        _ => (y, -x),
++    }
++}
++
+ fn button_name(button: Button) -> &'static str {
+     match button {
+         Button::A => "South",
