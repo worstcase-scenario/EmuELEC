@@ -6335,6 +6335,60 @@
         }
       ]
     },
+    {
+      "name": "pocketpc",
+      "fullname": "Pocket PC",
+      "manufacturer": "Microsoft",
+      "release": "2000",
+      "hardware": "portable",
+      "path": "/storage/roms/pocketpc",
+      "platform": "pocketpc",
+      "theme": "pocketpc",
+      "command": "default",
+      "extensions": [
+        ".cab",
+        ".zip",
+        ".rar",
+        ".exe"
+      ],
+      "emulators": [
+        {
+          "name": "pockethle",
+          "cores": [
+            {
+              "name": "pockethle",
+              "default": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "gizmondo",
+      "fullname": "Gizmondo",
+      "manufacturer": "Tiger Telematics",
+      "release": "2005",
+      "hardware": "portable",
+      "path": "/storage/roms/gizmondo",
+      "platform": "gizmondo",
+      "theme": "gizmondo",
+      "command": "default",
+      "extensions": [
+        ".zip",
+        ".exe"
+      ],
+      "emulators": [
+        {
+          "name": "pockethle",
+          "cores": [
+            {
+              "name": "pockethle",
+              "default": true
+            }
+          ]
+        }
+      ]
+    },
 	{
 	"name": "x16",
 	"fullname": "Commander X16",

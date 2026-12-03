@@ -1,0 +1,125 @@
+--- a/crates/pocket-gles/src/gpu/platform.rs
++++ b/crates/pocket-gles/src/gpu/platform.rs
+@@ -489,6 +489,8 @@
+                 let egl = Arc::new(Library::open("libEGL.so.1")?);
+                 let gl = Library::open(if cfg!(target_os = "android") {
+                     "libGLESv2.so"
++                } else if es && cfg!(target_arch = "aarch64") {
++                    "libGLESv2.so.2"
+                 } else {
+                     "libGL.so.1"
+                 })?;
+--- a/frontends/pocket-cli/src/main.rs
++++ b/frontends/pocket-cli/src/main.rs
+@@ -916,14 +916,14 @@
+             dump_frames_to.unwrap().display()
+         );
+     }
++    #[allow(unused_mut)]
++    let mut gpu_source: Option<pocket_core::winceapi::gles::SharedContextSource> = None;
+     if display {
+         #[cfg(feature = "sdl")]
+         {
+-            hooks.push(Box::new(sdl_display::SdlHook::new(
+-                fb_w,
+-                fb_h,
+-                _launcher.native_screen.is_some(),
+-            )?));
++            let hook = sdl_display::SdlHook::new(fb_w, fb_h, _launcher.native_screen.is_some())?;
++            gpu_source = hook.gpu_source();
++            hooks.push(Box::new(hook));
+         }
+         #[cfg(all(feature = "display", not(feature = "sdl")))]
+         {
+@@ -939,12 +939,23 @@
+     }
+ 
+     emu.start_audio();
+-    let run_result = if hooks.is_empty() {
+-        emu.run()
+-    } else {
+-        let mut combined = MultiHook { hooks };
+-        emu.run_with_hook(&mut combined)
+-    };
++    let gpu = gpu_source.is_some();
++    let run_result = pocket_core::winceapi::gles::with_shared_context_source(gpu_source, || {
++        if hooks.is_empty() {
++            emu.run()
++        } else {
++            // Guest renderers share the SDL context: release them before it goes.
++            if gpu {
++                emu.set_gpu_renderer(true);
++            }
++            let mut combined = MultiHook { hooks };
++            let result = emu.run_with_hook(&mut combined);
++            if gpu {
++                emu.set_gpu_renderer(false);
++            }
++            result
++        }
++    });
+     emu.stop_audio();
+ 
+     if let Ok(spec) = std::env::var("POCKETHLE_DUMP_MEMORY") {
+--- a/frontends/pocket-cli/src/sdl_display.rs
++++ b/frontends/pocket-cli/src/sdl_display.rs
+@@ -24,6 +24,8 @@
+ const CURSOR_DEADZONE: i16 = 6_000;
+ 
+ pub struct SdlHook {
++    // Declared first: must drop before the SDL context it captures.
++    gpu: Option<pocket_core::winceapi::gles::ExternalGpuContext>,
+     _sdl: sdl2::Sdl,
+     controllers: GameControllerSubsystem,
+     pads: Vec<GameController>,
+@@ -60,6 +62,14 @@
+             .build()?;
+         let canvas = window.into_canvas().accelerated().build()?;
+         sdl.mouse().show_cursor(false);
++        // The renderer's EGL context is current now; guest GLES shares it.
++        let gpu = match unsafe { pocket_core::winceapi::gles::ExternalGpuContext::capture_current() } {
++            Ok(context) => Some(context),
++            Err(error) => {
++                log::warn!("GPU renderer unavailable, using software GLES: {error}");
++                None
++            }
++        };
+         let creator = canvas.texture_creator();
+         let pump = sdl.event_pump().map_err(|e| anyhow!("SDL events: {e}"))?;
+         let mut bindings = keybindings::default_gamepad_bindings();
+@@ -81,6 +91,7 @@
+             bindings.insert("RightThumb".into(), GuestButton::StylusClick);
+         }
+         let mut hook = Self {
++            gpu,
+             _sdl: sdl,
+             controllers,
+             pads: Vec::new(),
+@@ -114,6 +125,10 @@
+         self.dst = Rect::new(((ow - dw) / 2) as i32, ((oh - dh) / 2) as i32, dw, dh);
+     }
+ 
++    pub fn gpu_source(&self) -> Option<pocket_core::winceapi::gles::SharedContextSource> {
++        self.gpu.as_ref().map(|gpu| gpu.source())
++    }
++
+     fn fb_size(&self) -> (u32, u32) {
+         self.texture.as_ref().map(|t| (t.1, t.2)).unwrap_or((
+             pocket_core::kernel::FB_WIDTH,
+@@ -255,6 +270,16 @@
+     fn present(&mut self, state: &mut KernelState) -> Result<()> {
+         let frame = state.presentation_framebuffer().map_err(|e| anyhow!(e))?;
+         let (w, h) = (frame.width, frame.height);
++        // The guest GPU renderer leaves its own EGL context current. SDL
++        // skips a MakeCurrent it believes redundant, so unbind first.
++        if self.gpu.is_some() {
++            unsafe {
++                let context = sdl2::sys::SDL_GL_GetCurrentContext();
++                let window = self.canvas.window().raw();
++                sdl2::sys::SDL_GL_MakeCurrent(window, std::ptr::null_mut());
++                sdl2::sys::SDL_GL_MakeCurrent(window, context);
++            }
++        }
+         if self.texture.as_ref().map(|t| (t.1, t.2)) != Some((w, h)) {
+             let texture = self
+                 .creator

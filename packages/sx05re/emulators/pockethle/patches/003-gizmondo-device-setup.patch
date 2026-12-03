@@ -1,0 +1,19 @@
+--- a/frontends/pocket-cli/src/main.rs
++++ b/frontends/pocket-cli/src/main.rs
+@@ -696,6 +696,16 @@
+             save_dir.display()
+         );
+     }
++    if _launcher.native_screen.is_some() {
++        // Same Gizmondo device setup as the desktop runner.
++        emu.set_pocket_pc_input(false);
++        emu.set_gizmondo_platform_identity();
++        emu.set_gizmondo_goforce_driver(true);
++        // Gizmondo saves go to the internal flash, not to the SD card.
++        let flash = pocket_library::default_library_root().join("flash");
++        emu.mount_save_dir("\\Flash Disk\\", &flash);
++        println!("Gizmondo Flash Disk: {}", flash.display());
++    }
+     let effective_module_path = module_path.or(_launcher.guest_exe_path.as_deref());
+     let message_budget = resolve_message_budget(message_budget, path, effective_module_path);
+     println!("Synthetic message budget: {message_budget} (0 = unlimited)");

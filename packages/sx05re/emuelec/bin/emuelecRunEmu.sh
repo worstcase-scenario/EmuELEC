@@ -348,6 +348,10 @@ case ${PLATFORM} in
 				RUNTHIS='${TBASH} simcoupestart.sh "${ROMNAME}"'
                 fi
                 ;;
+		"pocketpc"|"gizmondo")
+				set_kill_keys "pockethle"
+				RUNTHIS='${TBASH} pockethlestart.sh "${ROMNAME}"'
+				;;
 		"iphone")
                 if [ "${EMU}" = "touchhle" ]; then
 				set_kill_keys "touchhle-sa"

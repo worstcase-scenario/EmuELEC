@@ -1,0 +1,22 @@
+--- a/crates/pocket-winceapi/build.rs
++++ b/crates/pocket-winceapi/build.rs
+@@ -17,7 +17,8 @@
+     }
+     let lib = prefix.join("lib");
+     let mut archives = vec!["avformat", "avcodec", "swscale", "swresample", "avutil"];
+-    if !target.contains("android") {
++    // OpenH264 only serves the desktop recorder; link it when it was built.
++    if !target.contains("android") && lib.join("libopenh264.a").is_file() {
+         archives.push("openh264");
+     }
+     for name in &archives {
+--- a/frontends/pocket-cli/Cargo.toml
++++ b/frontends/pocket-cli/Cargo.toml
+@@ -24,6 +24,7 @@
+ display = ["minifb"]
+ sdl = ["dep:sdl2"]
+ audio-cpal = ["pocket-core/audio-cpal"]
++video-static = ["pocket-core/video-static"]
+ 
+ [dependencies]
+ anyhow.workspace = true

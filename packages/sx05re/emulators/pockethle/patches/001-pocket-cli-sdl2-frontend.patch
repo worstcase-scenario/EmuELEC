@@ -1,0 +1,397 @@
+diff --git a/frontends/pocket-cli/Cargo.toml b/frontends/pocket-cli/Cargo.toml
+index 288eb02e..b9cc5f0d 100644
+--- a/frontends/pocket-cli/Cargo.toml
++++ b/frontends/pocket-cli/Cargo.toml
+@@ -22,6 +22,7 @@ path = "src/main.rs"
+ default = ["unicorn", "display", "audio-cpal"]
+ unicorn = ["pocket-core/unicorn"]
+ display = ["minifb"]
++sdl = ["dep:sdl2"]
+ audio-cpal = ["pocket-core/audio-cpal"]
+ 
+ [dependencies]
+@@ -30,6 +31,7 @@ clap.workspace = true
+ log.workspace = true
+ env_logger.workspace = true
+ minifb = { version = "0.27", optional = true }
++sdl2 = { version = "0.35", optional = true, features = ["unsafe_textures"] }
+ tempfile = "3"
+ zip = { version = "0.6", default-features = false, features = ["deflate"] }
+ unshield = "0.2"
+diff --git a/frontends/pocket-cli/src/main.rs b/frontends/pocket-cli/src/main.rs
+index 48ea1364..2557a67d 100644
+--- a/frontends/pocket-cli/src/main.rs
++++ b/frontends/pocket-cli/src/main.rs
+@@ -917,12 +917,20 @@ fn cmd_run(
+         );
+     }
+     if display {
+-        #[cfg(feature = "display")]
++        #[cfg(feature = "sdl")]
++        {
++            hooks.push(Box::new(sdl_display::SdlHook::new(
++                fb_w,
++                fb_h,
++                _launcher.native_screen.is_some(),
++            )?));
++        }
++        #[cfg(all(feature = "display", not(feature = "sdl")))]
+         {
+             hooks.push(Box::new(display_window::DisplayHook::new(fb_w, fb_h)?));
+             println!("Display window opened (close it to exit emulator).");
+         }
+-        #[cfg(not(feature = "display"))]
++        #[cfg(not(any(feature = "display", feature = "sdl")))]
+         {
+             anyhow::bail!(
+                 "--display requires building pockethle with `--features display` (minifb)."
+@@ -1657,7 +1665,10 @@ impl pocket_core::kernel::FrameHook for DumpFrameHook {
+     }
+ }
+ 
+-#[cfg(feature = "display")]
++#[cfg(feature = "sdl")]
++mod sdl_display;
++
++#[cfg(all(feature = "display", not(feature = "sdl")))]
+ mod display_window {
+     use std::time::{Duration, Instant};
+ 
+diff --git a/frontends/pocket-cli/src/sdl_display.rs b/frontends/pocket-cli/src/sdl_display.rs
+new file mode 100644
+index 00000000..f0ea342b
+--- /dev/null
++++ b/frontends/pocket-cli/src/sdl_display.rs
+@@ -0,0 +1,332 @@
++//! Fullscreen SDL2 presenter for KMSDRM/fbdev hosts without X11/Wayland.
++//! Gamepad controls use the shared launcher bindings; the right stick
++//! drives a stylus cursor and R3 taps with it. Select+Start quits.
++
++use std::collections::BTreeMap;
++use std::time::{Duration, Instant};
++
++use anyhow::{anyhow, Result};
++use pocket_core::kernel::{FrameAction, FrameHook, InputEvent, KernelState};
++use pocket_library::keybindings::{self, GuestButton};
++use sdl2::controller::{Axis, Button, GameController};
++use sdl2::event::Event;
++use sdl2::mouse::MouseButton;
++use sdl2::pixels::{Color, PixelFormatEnum};
++use sdl2::rect::Rect;
++use sdl2::render::{Canvas, Texture, TextureCreator};
++use sdl2::video::{Window, WindowContext};
++use sdl2::{EventPump, GameControllerSubsystem};
++
++const PRESENT_INTERVAL: Duration = Duration::from_millis(16);
++const POLL_INTERVAL: Duration = Duration::from_millis(4);
++const AXIS_ON: i16 = 19_660;
++const AXIS_OFF: i16 = 11_468;
++const CURSOR_DEADZONE: i16 = 6_000;
++
++pub struct SdlHook {
++    _sdl: sdl2::Sdl,
++    controllers: GameControllerSubsystem,
++    pads: Vec<GameController>,
++    pump: EventPump,
++    canvas: Canvas<Window>,
++    creator: TextureCreator<WindowContext>,
++    texture: Option<(Texture, u32, u32)>,
++    dst: Rect,
++    bindings: BTreeMap<String, GuestButton>,
++    gizmondo: bool,
++    axes: BTreeMap<&'static str, bool>,
++    aim: (i16, i16),
++    cursor: (f32, f32),
++    cursor_visible: bool,
++    cursor_dirty: bool,
++    touching: bool,
++    select: bool,
++    start: bool,
++    last_frame: u64,
++    last_present: Option<Instant>,
++    last_poll: Instant,
++}
++
++impl SdlHook {
++    pub fn new(width: u32, height: u32, gizmondo: bool) -> Result<Self> {
++        let sdl = sdl2::init().map_err(|e| anyhow!("SDL init: {e}"))?;
++        let video = sdl.video().map_err(|e| anyhow!("SDL video: {e}"))?;
++        let controllers = sdl
++            .game_controller()
++            .map_err(|e| anyhow!("SDL game controller: {e}"))?;
++        let window = video
++            .window("PocketHLE-Reborn", width, height)
++            .fullscreen_desktop()
++            .build()?;
++        let canvas = window.into_canvas().accelerated().build()?;
++        sdl.mouse().show_cursor(false);
++        let creator = canvas.texture_creator();
++        let pump = sdl.event_pump().map_err(|e| anyhow!("SDL events: {e}"))?;
++        let mut bindings = keybindings::default_gamepad_bindings();
++        for control in [
++            "Mode", "LeftTrigger", "RightTrigger", "LeftTrigger2", "RightTrigger2",
++            "LeftThumb", "RightThumb", "South", "East", "West", "North",
++        ] {
++            match keybindings::steam_deck_guest_button(control, gizmondo) {
++                Some(button) => {
++                    bindings.insert(control.into(), button);
++                }
++                None if !gizmondo => {
++                    bindings.remove(control);
++                }
++                None => {}
++            }
++        }
++        if !gizmondo {
++            bindings.insert("RightThumb".into(), GuestButton::StylusClick);
++        }
++        let mut hook = Self {
++            _sdl: sdl,
++            controllers,
++            pads: Vec::new(),
++            pump,
++            canvas,
++            creator,
++            texture: None,
++            dst: Rect::new(0, 0, width, height),
++            bindings,
++            gizmondo,
++            axes: BTreeMap::new(),
++            aim: (0, 0),
++            cursor: (width as f32 / 2.0, height as f32 / 2.0),
++            cursor_visible: false,
++            cursor_dirty: false,
++            touching: false,
++            select: false,
++            start: false,
++            last_frame: 0,
++            last_present: None,
++            last_poll: Instant::now(),
++        };
++        hook.layout(width, height);
++        Ok(hook)
++    }
++
++    fn layout(&mut self, w: u32, h: u32) {
++        let (ow, oh) = self.canvas.output_size().unwrap_or((w, h));
++        let scale = (ow as f32 / w as f32).min(oh as f32 / h as f32);
++        let (dw, dh) = ((w as f32 * scale) as u32, (h as f32 * scale) as u32);
++        self.dst = Rect::new(((ow - dw) / 2) as i32, ((oh - dh) / 2) as i32, dw, dh);
++    }
++
++    fn fb_size(&self) -> (u32, u32) {
++        self.texture.as_ref().map(|t| (t.1, t.2)).unwrap_or((
++            pocket_core::kernel::FB_WIDTH,
++            pocket_core::kernel::FB_HEIGHT,
++        ))
++    }
++
++    fn pointer(&self) -> (u16, u16) {
++        (self.cursor.0 as u16, self.cursor.1 as u16)
++    }
++
++    fn button(&mut self, control: &str, down: bool, out: &mut Vec<InputEvent>) {
++        match control {
++            "Select" => self.select = down,
++            "Start" => self.start = down,
++            _ => {}
++        }
++        let Some(button) = self.bindings.get(control).copied() else {
++            return;
++        };
++        match button {
++            GuestButton::StylusClick => self.touch(down, out),
++            GuestButton::CenterTap
++            | GuestButton::RotateScreen
++            | GuestButton::Screenshot
++            | GuestButton::SaveSnapshot
++            | GuestButton::LoadSnapshot => {}
++            _ => {
++                let vk = button.vk();
++                out.push(if down {
++                    InputEvent::KeyDown { vk }
++                } else {
++                    InputEvent::KeyUp { vk }
++                });
++            }
++        }
++    }
++
++    fn touch(&mut self, down: bool, out: &mut Vec<InputEvent>) {
++        if down == self.touching {
++            return;
++        }
++        self.touching = down;
++        let (x, y) = self.pointer();
++        out.push(if down {
++            InputEvent::PointerDown { x, y }
++        } else {
++            InputEvent::PointerUp { x, y }
++        });
++    }
++
++    fn axis(&mut self, name: &'static str, active: bool, out: &mut Vec<InputEvent>) {
++        let held = self.axes.get(name).copied().unwrap_or(false);
++        if held != active {
++            self.axes.insert(name, active);
++            self.button(name, active, out);
++        }
++    }
++
++    fn stick(&mut self, negative: &'static str, positive: &'static str, v: i16, out: &mut Vec<InputEvent>) {
++        let held = |name: &str| self.axes.get(name).copied().unwrap_or(false);
++        let limit = |name: &str| if held(name) { AXIS_OFF } else { AXIS_ON } as i32;
++        let n = -(v as i32) >= limit(negative);
++        let p = v as i32 >= limit(positive);
++        self.axis(negative, n, out);
++        self.axis(positive, p, out);
++    }
++
++    fn move_cursor(&mut self, x: f32, y: f32, out: &mut Vec<InputEvent>) {
++        let (w, h) = self.fb_size();
++        let x = x.clamp(0.0, (w - 1) as f32);
++        let y = y.clamp(0.0, (h - 1) as f32);
++        if (x, y) == self.cursor {
++            return;
++        }
++        self.cursor = (x, y);
++        self.cursor_visible = !self.gizmondo;
++        self.cursor_dirty = true;
++        if self.touching {
++            let (x, y) = self.pointer();
++            out.push(InputEvent::PointerMove { x, y });
++        }
++    }
++
++    fn poll(&mut self, out: &mut Vec<InputEvent>) -> bool {
++        let now = Instant::now();
++        let dt = now.duration_since(self.last_poll).as_secs_f32().min(0.05);
++        self.last_poll = now;
++        let events: Vec<Event> = self.pump.poll_iter().collect();
++        for event in events {
++            match event {
++                Event::Quit { .. } => return false,
++                Event::ControllerDeviceAdded { which, .. } => {
++                    if let Ok(pad) = self.controllers.open(which) {
++                        self.pads.push(pad);
++                    }
++                }
++                Event::ControllerDeviceRemoved { which, .. } => {
++                    self.pads.retain(|p| p.instance_id() != which);
++                }
++                Event::ControllerButtonDown { button, .. } => {
++                    self.button(button_name(button), true, out)
++                }
++                Event::ControllerButtonUp { button, .. } => {
++                    self.button(button_name(button), false, out)
++                }
++                Event::ControllerAxisMotion { axis, value, .. } => match axis {
++                    Axis::LeftX => self.stick("LeftStickLeft", "LeftStickRight", value, out),
++                    Axis::LeftY => self.stick("LeftStickUp", "LeftStickDown", value, out),
++                    Axis::RightX => self.aim.0 = value,
++                    Axis::RightY => self.aim.1 = value,
++                    Axis::TriggerLeft => self.axis("LeftTrigger2", value >= AXIS_ON, out),
++                    Axis::TriggerRight => self.axis("RightTrigger2", value >= AXIS_ON, out),
++                },
++                Event::MouseMotion { x, y, .. } => {
++                    let (w, h) = self.fb_size();
++                    let fx = (x - self.dst.x()) as f32 * w as f32 / self.dst.width() as f32;
++                    let fy = (y - self.dst.y()) as f32 * h as f32 / self.dst.height() as f32;
++                    self.move_cursor(fx, fy, out);
++                }
++                Event::MouseButtonDown { mouse_btn: MouseButton::Left, .. } => self.touch(true, out),
++                Event::MouseButtonUp { mouse_btn: MouseButton::Left, .. } => self.touch(false, out),
++                _ => {}
++            }
++        }
++        if self.select && self.start {
++            return false;
++        }
++        let dead = |v: i16| if v.unsigned_abs() < CURSOR_DEADZONE as u16 { 0.0 } else { v as f32 / 32768.0 };
++        let (ax, ay) = (dead(self.aim.0), dead(self.aim.1));
++        if ax != 0.0 || ay != 0.0 {
++            let speed = self.fb_size().0 as f32 * 1.2 * dt;
++            let (cx, cy) = self.cursor;
++            self.move_cursor(cx + ax * speed, cy + ay * speed, out);
++        }
++        true
++    }
++
++    fn present(&mut self, state: &mut KernelState) -> Result<()> {
++        let frame = state.presentation_framebuffer().map_err(|e| anyhow!(e))?;
++        let (w, h) = (frame.width, frame.height);
++        if self.texture.as_ref().map(|t| (t.1, t.2)) != Some((w, h)) {
++            let texture = self
++                .creator
++                .create_texture_streaming(PixelFormatEnum::RGB565, w, h)?;
++            if let Some((old, _, _)) = self.texture.replace((texture, w, h)) {
++                unsafe { old.destroy() };
++            }
++            self.layout(w, h);
++        }
++        let texture = &mut self.texture.as_mut().unwrap().0;
++        texture.update(None, &frame.pixels, w as usize * 2)?;
++        self.canvas.set_draw_color(Color::BLACK);
++        self.canvas.clear();
++        self.canvas.copy(texture, None, self.dst).map_err(|e| anyhow!(e))?;
++        if self.cursor_visible {
++            let sx = self.dst.x() + (self.cursor.0 * self.dst.width() as f32 / w as f32) as i32;
++            let sy = self.dst.y() + (self.cursor.1 * self.dst.height() as f32 / h as f32) as i32;
++            self.canvas.set_draw_color(if self.touching { Color::RED } else { Color::WHITE });
++            let _ = self.canvas.fill_rect(Rect::new(sx - 8, sy - 1, 17, 3));
++            let _ = self.canvas.fill_rect(Rect::new(sx - 1, sy - 8, 3, 17));
++        }
++        self.canvas.present();
++        Ok(())
++    }
++}
++
++impl FrameHook for SdlHook {
++    fn on_frame(&mut self, state: &mut KernelState) -> FrameAction {
++        if self.last_poll.elapsed() >= POLL_INTERVAL {
++            let mut input = Vec::new();
++            let keep = self.poll(&mut input);
++            state.pending_input.extend(input);
++            if !keep {
++                return FrameAction::Stop;
++            }
++        }
++        let counter = state.framebuffer.frame_counter;
++        let due = self
++            .last_present
++            .map(|t| t.elapsed() >= PRESENT_INTERVAL)
++            .unwrap_or(true);
++        if (counter != self.last_frame || self.cursor_dirty) && due {
++            self.last_frame = counter;
++            self.cursor_dirty = false;
++            self.last_present = Some(Instant::now());
++            if let Err(error) = self.present(state) {
++                log::error!("SDL presentation failed: {error}");
++                return FrameAction::Stop;
++            }
++        }
++        FrameAction::Continue
++    }
++}
++
++fn button_name(button: Button) -> &'static str {
++    match button {
++        Button::A => "South",
++        Button::B => "East",
++        Button::X => "West",
++        Button::Y => "North",
++        Button::Back => "Select",
++        Button::Guide => "Mode",
++        Button::Start => "Start",
++        Button::LeftShoulder => "LeftTrigger",
++        Button::RightShoulder => "RightTrigger",
++        Button::LeftStick => "LeftThumb",
++        Button::RightStick => "RightThumb",
++        Button::DPadUp => "DPadUp",
++        Button::DPadDown => "DPadDown",
++        Button::DPadLeft => "DPadLeft",
++        Button::DPadRight => "DPadRight",
++        Button::Misc1 => "Misc1",
++        _ => "",
++    }
++}
