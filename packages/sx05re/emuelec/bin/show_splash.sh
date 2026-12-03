@@ -272,7 +272,7 @@ write_log "DURATION is ${DURATION}"
      else
        # Under KMSDRM the frame vanishes when ffplay exits; keep it running for DURATION plus ~2 s startup, KILL if it hangs
        [ "${DURATION%.*}" -gt 0 ] 2>/dev/null || DURATION=1
-       timeout -k 3 $(( ${DURATION%.*} + 2 )) ffplay -fs -loglevel error -nostats -loop 0 -vf "${FILTER_FILL}" -i "${SPLASH}" >/dev/null 2>&1
+       timeout -k 3 $(( ${DURATION%.*} + 2 )) ffplay -fs -x ${RES[0]} -y ${RES[1]} -loglevel error -nostats -loop 0 -vf "${FILTER_FILL}" -i "${SPLASH}" >/dev/null 2>&1
      fi
    elif is_video "${SPLASH}"; then
    
@@ -296,7 +296,7 @@ write_log "DURATION is ${DURATION}"
      write_log "FINAL DURATION ${DURATION}"
      
      if [ "${PLAYER_VID}" = "ffplay" ]; then
-       ${PLAYER_VID} -fs -autoexit -loglevel error -nostats -vf "${FILTER_FILL}" -t ${DURATION} -i "${SPLASH}" >/dev/null 2>&1
+       ${PLAYER_VID} -fs -x ${RES[0]} -y ${RES[1]} -autoexit -loglevel error -nostats -vf "${FILTER_FILL}" -t ${DURATION} -i "${SPLASH}" >/dev/null 2>&1
      else
        ${PLAYER_VID} --fullscreen --no-keepaspect --vf="${MPV_VF}" --length=${DURATION} "${SPLASH}" -t 1 >/dev/null 2>&1
      fi
@@ -316,7 +316,7 @@ else
   if [ ${SS_DEVICE} -eq 1 ]; then
     ${PLAYER_VID} --fullscreen --no-keepaspect --vf="${MPV_VF}" "${SPLASH}" >/dev/null 2>&1
   else
-    ${PLAYER_VID} -fs -autoexit -vf "${FILTER_FILL}" -i "${SPLASH}" >/dev/null 2>&1
+    ${PLAYER_VID} -fs -x ${RES[0]} -y ${RES[1]} -autoexit -vf "${FILTER_FILL}" -i "${SPLASH}" >/dev/null 2>&1
   fi
 
   touch "/storage/.config/emuelec/configs/novideo"

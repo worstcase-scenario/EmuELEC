@@ -1,14 +1,21 @@
+diff --git a/fftools/ffplay.c b/fftools/ffplay.c
+index e14c800..909207b 100644
 --- a/fftools/ffplay.c
 +++ b/fftools/ffplay.c
-@@ -3748,6 +3748,15 @@
+@@ -3748,6 +3748,20 @@ int main(int argc, char **argv)
              flags |= SDL_WINDOW_BORDERLESS;
          else
              flags |= SDL_WINDOW_RESIZABLE;
 +        if (is_full_screen) {
 +            /* KMSDRM sets the output mode closest to the size the window is
-+               created with; use the current mode instead of 640x480 */
++               created with; use -x/-y (the real output size) or the current
++               mode instead of 640x480. The current DRM mode can be stale when
++               the previous program changed it, so -x/-y take precedence. */
 +            SDL_DisplayMode dm;
-+            if (SDL_GetDesktopDisplayMode(0, &dm) == 0) {
++            if (screen_width && screen_height) {
++                default_width  = screen_width;
++                default_height = screen_height;
++            } else if (SDL_GetDesktopDisplayMode(0, &dm) == 0) {
 +                default_width  = dm.w;
 +                default_height = dm.h;
 +            }
