@@ -1,0 +1,373 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 3f36663..07e5013 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3652,6 +3652,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "3ff61407fc75d4b0bbc93dc7e4d6c196439965fbef8e4a4f003a36095823eac0"
+ dependencies = [
+  "cfg-if",
++ "cmake",
+  "libc",
+  "version-compare",
+ ]
+@@ -5648,6 +5649,7 @@ dependencies = [
+  "glutin-winit",
+  "png",
+  "raw-window-handle",
++ "sdl2",
+  "winit",
+  "zeebx",
+ ]
+diff --git a/frontends/headless/Cargo.toml b/frontends/headless/Cargo.toml
+index 0e6d17e..a8b3b4d 100644
+--- a/frontends/headless/Cargo.toml
++++ b/frontends/headless/Cargo.toml
+@@ -45,3 +45,9 @@ glutin = "0.32.3"
+ glutin-winit = "0.5"
+ # Only the frame dump as `.png`. It was already in the tree through the core.
+ png = "0.18.1"
++# Window through SDL2 (KMSDRM), for systems without X11/Wayland. Built in, because a system
++# SDL2 may lack KMSDRM.
++sdl2 = { version = "0.38", optional = true, features = ["bundled", "static-link"] }
++
++[features]
++sdl = ["dep:sdl2"]
+diff --git a/frontends/headless/src/host_input.rs b/frontends/headless/src/host_input.rs
+index c6620dc..e757011 100644
+--- a/frontends/headless/src/host_input.rs
++++ b/frontends/headless/src/host_input.rs
+@@ -37,6 +37,15 @@ impl Keyboard {
+         };
+     }
+ 
++    /// Records a key already named, for windows that are not winit's.
++    #[cfg(feature = "sdl")]
++    pub fn set(&mut self, key: egui::Key, pressed: bool) {
++        match pressed {
++            true => self.pressed.insert(key),
++            false => self.pressed.remove(&key),
++        };
++    }
++
+     /// The window lost focus: whatever was pressed is not anymore.
+     ///
+     /// Without this, leaving the window with a key held leaves the game thinking it still is —
+diff --git a/frontends/headless/src/main.rs b/frontends/headless/src/main.rs
+index e0b1e58..fad1ca9 100644
+--- a/frontends/headless/src/main.rs
++++ b/frontends/headless/src/main.rs
+@@ -1,3 +1,4 @@
++#![cfg_attr(feature = "sdl", allow(dead_code, unused_imports))]
+ //! Zeebx without an interface: the emulator on the command line, configured by a `config.ini`.
+ //!
+ //! It exists for whoever already has a frontend. A program that simulates the console's shell, a
+@@ -15,6 +16,8 @@ mod dump;
+ mod host_input;
+ mod ini;
+ mod window;
++#[cfg(feature = "sdl")]
++mod window_sdl;
+ 
+ use std::path::PathBuf;
+ use std::process::ExitCode;
+@@ -122,6 +125,9 @@ fn main() -> ExitCode {
+ 
+     match mode {
+         Video::Off => windowless(console, &path),
++        #[cfg(feature = "sdl")]
++        _ => window_sdl::run(console, path),
++        #[cfg(not(feature = "sdl"))]
+         _ => window::run(console, path),
+     }
+ }
+diff --git a/frontends/headless/src/window.rs b/frontends/headless/src/window.rs
+index 048ede4..a4d3e8b 100644
+--- a/frontends/headless/src/window.rs
++++ b/frontends/headless/src/window.rs
+@@ -199,7 +199,7 @@ impl HeadlessWindow {
+ /// serves **only** the integer scale — which is enlargement by a multiple of the original frame,
+ /// and therefore needs to know what the original is. The rectangle comes out centered: the
+ /// leftover border is the same on both sides.
+-fn fit_viewport(
++pub(crate) fn fit_viewport(
+     width: u32,
+     height: u32,
+     native_height: u32,
+diff --git a/frontends/headless/src/window_sdl.rs b/frontends/headless/src/window_sdl.rs
+new file mode 100644
+index 0000000..98a9761
+--- /dev/null
++++ b/frontends/headless/src/window_sdl.rs
+@@ -0,0 +1,272 @@
++//! The window through SDL2, for systems without a display server (KMSDRM).
++//!
++//! winit needs X11 or Wayland. SDL2 draws straight on the display with KMSDRM, which is what
++//! embedded Linux images have. Same painter and viewport math as [`crate::window`].
++//!
++//! With 3D on the GPU the engine draws into a framebuffer of this window (`draw_to_fbo`), the way
++//! the libretro core draws into the frontend's, and the window scales its texture to the screen.
++//! Reading every frame back to the CPU instead stalls a tiled GPU like the Mali.
++
++use std::path::PathBuf;
++use std::process::ExitCode;
++use std::sync::Arc;
++
++use glow::HasContext;
++use sdl2::event::Event;
++use sdl2::keyboard::Scancode;
++use sdl2::video::{FullscreenType, GLProfile, SwapInterval};
++
++use zeebx::ui::gpu::GlPainter;
++use zeebx::video::rasterizer::GpuFrame;
++
++use crate::config::Video;
++use crate::console::{Console, LoopEnd};
++use crate::window::fit_viewport;
++
++pub fn run(mut console: Console, first: PathBuf) -> ExitCode {
++    match run_inner(&mut console, &first) {
++        Ok(code) => code,
++        Err(error) => {
++            eprintln!("error: {error}");
++            console.close();
++            ExitCode::FAILURE
++        }
++    }
++}
++
++/// The framebuffer the engine draws 3D into, and its color texture.
++struct Target {
++    fbo: glow::Framebuffer,
++    texture: glow::Texture,
++}
++
++impl Target {
++    fn create(gl: &glow::Context, width: i32, height: i32) -> Result<Self, String> {
++        unsafe {
++            let fbo = gl.create_framebuffer()?;
++            let texture = gl.create_texture()?;
++            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
++            gl.tex_image_2d(
++                glow::TEXTURE_2D,
++                0,
++                glow::RGBA8 as i32,
++                width,
++                height,
++                0,
++                glow::RGBA,
++                glow::UNSIGNED_BYTE,
++                glow::PixelUnpackData::Slice(None),
++            );
++            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
++            gl.framebuffer_texture_2d(
++                glow::FRAMEBUFFER,
++                glow::COLOR_ATTACHMENT0,
++                glow::TEXTURE_2D,
++                Some(texture),
++                0,
++            );
++            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
++            gl.bind_texture(glow::TEXTURE_2D, None);
++            Ok(Self { fbo, texture })
++        }
++    }
++
++    fn release(&self, gl: &glow::Context) {
++        unsafe {
++            gl.delete_framebuffer(self.fbo);
++            gl.delete_texture(self.texture);
++        }
++    }
++}
++
++fn run_inner(console: &mut Console, first: &PathBuf) -> Result<ExitCode, String> {
++    let sdl = sdl2::init()?;
++    let video = sdl.video()?;
++    let attr = video.gl_attr();
++    attr.set_context_profile(GLProfile::GLES);
++    attr.set_context_version(3, 0);
++    // SDL's KMSDRM surface is ARGB8888; the Mali blob only pairs it with an EGL config that has
++    // alpha, otherwise the window surface is refused.
++    attr.set_alpha_size(8);
++
++    let (width, height) = console.options.size;
++    let mut builder = video.window(&console.options.title, width, height);
++    builder.opengl();
++    if console.options.video == Video::Fullscreen {
++        builder.fullscreen_desktop();
++    }
++    let mut window = builder.build().map_err(|e| e.to_string())?;
++    if console.options.video == Video::Fullscreen {
++        let _ = window.set_fullscreen(FullscreenType::Desktop);
++    }
++    let _context = window.gl_create_context()?;
++    let interval = match console.options.vsync {
++        true => SwapInterval::VSync,
++        false => SwapInterval::Immediate,
++    };
++    if let Err(error) = video.gl_set_swap_interval(interval) {
++        eprintln!("warning: the driver refused the requested vsync: {error}");
++    }
++    sdl.mouse().show_cursor(false);
++
++    let gl = Arc::new(unsafe {
++        glow::Context::from_loader_function(|name| video.gl_get_proc_address(name) as *const _)
++    });
++    let mut painter = match GlPainter::create(&gl) {
++        Ok(painter) => Some(painter),
++        Err(error) => {
++            eprintln!("warning: without the GL painter the window stays black: {error}");
++            None
++        }
++    };
++
++    // The console frame at the internal resolution, as the libretro core sizes it.
++    let target = match console.settings.graphics.gpu_rasterizer {
++        true => {
++            let scale = i32::from(console.settings.graphics.internal_resolution.max(1));
++            Some(Target::create(&gl, 640 * scale, 480 * scale)?)
++        }
++        false => None,
++    };
++
++    console.use_context(Some(gl.clone()));
++    console
++        .open(first)
++        .map_err(|error| format!("{}: {error}", first.display()))?;
++
++    let mut events = sdl.event_pump()?;
++    let mut code = ExitCode::SUCCESS;
++    let mut shown = Shown::default();
++    'run: loop {
++        for event in events.poll_iter() {
++            match event {
++                Event::Quit { .. } => break 'run,
++                Event::KeyDown { scancode: Some(Scancode::Escape), .. } => break 'run,
++                Event::KeyDown { scancode: Some(code), repeat: false, .. } => key(console, code, true),
++                Event::KeyUp { scancode: Some(code), .. } => key(console, code, false),
++                Event::Window { win_event: sdl2::event::WindowEvent::FocusLost, .. } => {
++                    console.keyboard.release_all()
++                }
++                _ => {}
++            }
++        }
++        // Every turn: the session changes when the Z-Wheel opens a game.
++        if let (Some(target), Some(session)) = (&target, console.session_mut()) {
++            session.draw_to_fbo(Some(target.fbo.0.get()));
++        }
++        match console.step() {
++            LoopEnd::Continue => {}
++            LoopEnd::Finished(reason) => {
++                eprintln!("stopped: {reason}");
++                break;
++            }
++            LoopEnd::Error(error) => {
++                eprintln!("error: {error}");
++                code = ExitCode::FAILURE;
++                break;
++            }
++        }
++        if target.is_some()
++            && let Some(session) = console.session_mut()
++        {
++            session.hand_back_to_frontend();
++        }
++        if console.ahead() {
++            std::thread::sleep(std::time::Duration::from_millis(1));
++            continue;
++        }
++        let size = window.drawable_size();
++        paint(console, &gl, painter.as_mut(), target.as_ref(), &mut shown, size);
++        window.gl_swap_window();
++    }
++
++    console.close();
++    if let Some(target) = &target {
++        target.release(&gl);
++    }
++    if let Some(painter) = &painter {
++        painter.release(&gl);
++    }
++    Ok(code)
++}
++
++/// The SDL scancode by the name `config.ini` uses (egui's).
++fn key(console: &mut Console, code: Scancode, pressed: bool) {
++    let name = match code {
++        Scancode::Up => "ArrowUp",
++        Scancode::Down => "ArrowDown",
++        Scancode::Left => "ArrowLeft",
++        Scancode::Right => "ArrowRight",
++        Scancode::Return | Scancode::KpEnter => "Enter",
++        other => other.name(),
++    };
++    if let Some(key) = egui::Key::from_name(name) {
++        console.keyboard.set(key, pressed);
++    }
++}
++
++/// What the last paint showed. The engine's GPU frame count is cumulative, so what says a frame
++/// is 3D is the difference, as in the libretro core; the screen's write count does the same for
++/// 2D. A paint where neither changed shows the same source again: a game at 30 FPS draws every
++/// other turn, and falling back to the screen in between would flicker.
++#[derive(Default)]
++struct Shown {
++    gpu_frames: u32,
++    screen_writes: u64,
++    on_gpu: bool,
++}
++
++/// Puts the frame on the window: the engine's framebuffer when the GPU drew, the console screen
++/// when 2D drew (a game that only draws 2D never touches the GPU).
++fn paint(
++    console: &mut Console,
++    gl: &glow::Context,
++    painter: Option<&mut GlPainter>,
++    target: Option<&Target>,
++    shown: &mut Shown,
++    size: (u32, u32),
++) {
++    let g = console.settings.graphics.clone();
++    let Some(session) = console.session_mut() else {
++        return;
++    };
++    let (width, height) = (size.0.max(1), size.1.max(1));
++    unsafe {
++        gl.bind_framebuffer(glow::FRAMEBUFFER, None);
++        gl.disable(glow::SCISSOR_TEST);
++        gl.viewport(0, 0, width as i32, height as i32);
++        gl.clear_color(0.0, 0.0, 0.0, 1.0);
++        gl.clear(glow::COLOR_BUFFER_BIT);
++    }
++    let Some(painter) = painter else {
++        return;
++    };
++    let native_height = session.screen().height();
++    let (gpu_now, writes_now) = (session.gpu_frames(), session.screen().writes());
++    if gpu_now != shown.gpu_frames {
++        shown.on_gpu = true;
++    } else if writes_now != shown.screen_writes {
++        shown.on_gpu = false;
++    }
++    (shown.gpu_frames, shown.screen_writes) = (gpu_now, writes_now);
++    match target.filter(|_| shown.on_gpu) {
++        Some(target) => {
++            let frame = GpuFrame {
++                texture: target.texture,
++                clip: [1.0, 1.0],
++                ratio: 4.0 / 3.0,
++            };
++            let aspect = g.keep_aspect.then_some(frame.ratio);
++            let vp = fit_viewport(width, height, native_height, aspect, g.scaling);
++            painter.draw_texture(gl, frame, vp.into(), g.smooth);
++        }
++        None => {
++            let screen = session.screen();
++            let (w, h) = (screen.width() as i32, screen.height() as i32);
++            let aspect = (g.keep_aspect && h > 0).then(|| w as f32 / h as f32);
++            let vp = fit_viewport(width, height, h.max(0) as u32, aspect, g.scaling);
++            let bytes = screen.to_rgb565_bytes();
++            painter.draw(gl, &bytes, w, h, vp.into(), g.smooth);
++        }
++    }
++}
