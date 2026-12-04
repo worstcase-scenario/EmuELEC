@@ -243,9 +243,10 @@ if [[ "${BTN_SWAP_AB}" == "1" ]]; then
   WII_DOLPHIN_BUTTONS[b]="Buttons/B"
 fi
 
-# Wii controller from ES (dolphin.sh): classic (default) or sideways Wiimote
+# Wii controller from ES (dolphin.sh): classic (default), motion or sideways
+# motion/sideways: Wiimote without extension, left stick = tilt
 WII_PREFIX="Classic/"
-if [[ "${DOLPHIN_WIIMOTE}" == "sideways" ]]; then
+if [[ "${DOLPHIN_WIIMOTE}" == "motion" || "${DOLPHIN_WIIMOTE}" == "sideways" ]]; then
   WII_PREFIX=""
   WII_DOLPHIN_BUTTONS=(
     [dpleft]="D-Pad/Left"
@@ -254,8 +255,8 @@ if [[ "${DOLPHIN_WIIMOTE}" == "sideways" ]]; then
     [dpdown]="D-Pad/Down"
     [a]="Buttons/1"
     [b]="Buttons/2"
-    [x]="Buttons/B"
-    [y]="Buttons/A"
+    [x]="Buttons/A"
+    [y]="Buttons/B"
     [start]="Buttons/+"
     [back]="Buttons/-"
     [guide]="Buttons/Home"
@@ -271,6 +272,13 @@ declare -A WII_DOLPHIN_STICKS=(
   ["rightx,1"]="Right Stick/Right"
   ["righty,0"]="Right Stick/Up"
   ["righty,1"]="Right Stick/Down"
+)
+
+declare -A WII_DOLPHIN_TILT=(
+  ["leftx,0"]="Tilt/Left"
+  ["leftx,1"]="Tilt/Right"
+  ["lefty,0"]="Tilt/Forward"
+  ["lefty,1"]="Tilt/Backward"
 )
 
 declare -A GC_DOLPHIN_STICKS=(
@@ -341,9 +349,11 @@ set_pad() {
 
   echo "[Wiimote${1}]" >> ${WII_CONFIG}
   echo "Device = evdev/${JOY_INDEX}/${JOY_NAME}" >> ${WII_CONFIG}
-  if [[ "${DOLPHIN_WIIMOTE}" == "sideways" ]]; then
+  if [[ -z "${WII_PREFIX}" ]]; then
     echo "Extension = None" >> ${WII_CONFIG}
-    echo "Options/Sideways Wiimote = True" >> ${WII_CONFIG}
+    [[ "${DOLPHIN_WIIMOTE}" == "sideways" ]] && echo "Options/Sideways Wiimote = True" >> ${WII_CONFIG}
+    echo "Tilt/Angle = 25" >> ${WII_CONFIG}
+    echo "Tilt/Dead Zone = 15" >> ${WII_CONFIG}
   else
     echo "Extension = Classic" >> ${WII_CONFIG}
   fi
@@ -407,6 +417,9 @@ set_pad() {
             if [[ -n "${WII_PREFIX}" ]]; then
               echo "Classic/${WII_DOLPHIN_STICKS[${BUTTON_INDEX},0]} = \`Axis ${AXIS}${NEG}\`" >> ${WII_CONFIG_TMP}
               echo "Classic/${WII_DOLPHIN_STICKS[${BUTTON_INDEX},1]} = \`Axis ${AXIS}${POS}\`" >> ${WII_CONFIG_TMP}
+            elif [[ -n "${WII_DOLPHIN_TILT[${BUTTON_INDEX},0]}" ]]; then
+              echo "${WII_DOLPHIN_TILT[${BUTTON_INDEX},0]} = \`Axis ${AXIS}${NEG}\`" >> ${WII_CONFIG_TMP}
+              echo "${WII_DOLPHIN_TILT[${BUTTON_INDEX},1]} = \`Axis ${AXIS}${POS}\`" >> ${WII_CONFIG_TMP}
             fi
             ;;
         esac
