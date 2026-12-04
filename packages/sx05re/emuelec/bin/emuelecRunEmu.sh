@@ -342,6 +342,12 @@ case ${PLATFORM} in
 				set_kill_keys "Vita3K"
 				RUNTHIS='${TBASH} vita3kstart.sh "${ROMNAME}"'
 				;;
+		"zeebo")
+                if [ "${EMU}" = "zeebx-sa" ]; then
+				set_kill_keys "zeebx-headless"
+				RUNTHIS='${TBASH} zeebxstart.sh "${ROMNAME}"'
+                fi
+                ;;
 		"samcoupe")
                 if [ "${EMU}" = "simcoupe" ]; then
 				set_kill_keys "simcoupe"

@@ -6683,6 +6683,14 @@
               "default": true
             }
           ]
+        },
+        {
+          "name": "zeebx-sa",
+          "cores": [
+            {
+              "name": "zeebx-sa"
+            }
+          ]
         }
       ]
     },
