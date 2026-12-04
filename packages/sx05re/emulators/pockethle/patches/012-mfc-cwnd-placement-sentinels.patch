@@ -1,0 +1,26 @@
+--- a/crates/pocket-winceapi/src/mfc/data_imports.rs
++++ b/crates/pocket-winceapi/src/mfc/data_imports.rs
+@@ -384,6 +384,23 @@
+         }
+         return Ok(Some(pointer));
+     }
++    // Placement sentinels: bare CWnd objects whose m_hWnd (+0x20) holds
++    // HWND_TOP/BOTTOM/TOPMOST/NOTOPMOST for SetWindowPos.
++    let sentinel = match symbol {
++        "?wndTop@CWnd@@2V1@B" => Some(0),
++        "?wndBottom@CWnd@@2V1@B" => Some(1),
++        "?wndTopMost@CWnd@@2V1@B" => Some(u32::MAX),
++        "?wndNoTopMost@CWnd@@2V1@B" => Some(u32::MAX - 1),
++        _ => None,
++    };
++    if let Some(hwnd) = sentinel {
++        let (object, fresh) =
++            super::application::allocation(ctx, &format!("__PocketHLE_MFC_Constant:{symbol}"), 64)?;
++        if fresh {
++            put(ctx, object + 0x20, hwnd)?;
++        }
++        return Ok(Some(object));
++    }
+     if symbol == "?rectDefault@CFrameWnd@@2VCRect@@B" {
+         return Ok(Some(super::frame_loading::rect_default(ctx)?));
+     }

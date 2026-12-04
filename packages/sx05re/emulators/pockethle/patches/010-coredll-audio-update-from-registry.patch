@@ -1,0 +1,23 @@
+--- a/crates/pocket-winceapi/src/coredll.rs
++++ b/crates/pocket-winceapi/src/coredll.rs
+@@ -696,6 +696,7 @@
+     // submitted via `waveOutWrite` actually reach the speaker.
+     d.register_handler(dll, "waveOutGetVolume", wave_out_get_volume);
+     d.register_handler(dll, "waveOutSetVolume", wave_out_set_volume);
++    d.register_handler(dll, "AudioUpdateFromRegistry", audio_update_from_registry);
+     d.register_handler(dll, "waveOutOpen", wave_out_open);
+     d.register_handler(dll, "waveOutClose", wave_out_close);
+     mixer::register(d, dll);
+@@ -26517,6 +26518,12 @@
+     Ok(DispatchOutcome::ReturnedR0(MMSYSERR_NOERROR))
+ }
+ 
++/// `void AudioUpdateFromRegistry(void)`: games fetch it with GetProcAddress and
++/// call it after writing the volume keys, even when the lookup failed.
++fn audio_update_from_registry(_ctx: &mut CallCtx<'_>) -> Result<DispatchOutcome, KernelError> {
++    Ok(DispatchOutcome::ReturnedR0(0))
++}
++
+ fn wave_out_set_volume(ctx: &mut CallCtx<'_>) -> Result<DispatchOutcome, KernelError> {
+     let handle = ctx.arg_u32(0)?;
+     let volume = ctx.arg_u32(1)?;

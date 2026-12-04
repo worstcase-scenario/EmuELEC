@@ -1,0 +1,31 @@
+--- a/crates/pocket-winceapi/src/ce_database.rs
++++ b/crates/pocket-winceapi/src/ce_database.rs
+@@ -19,6 +19,10 @@
+         ("CeReadRecordProps", read),
+         ("CeWriteRecordProps", write),
+         ("CeDeleteRecord", delete),
++        ("CeCreateDatabase", create_unavailable),
++        ("CeCreateDatabaseEx", create_unavailable),
++        ("CeOpenDatabase", open_unavailable),
++        ("CeOpenDatabaseEx", open_unavailable),
+     ] {
+         d.register_handler("coredll.dll", name, handler);
+     }
+@@ -43,6 +47,17 @@
+         && ctx.cpu.check_guest_access(ptr, size, prot).is_ok()
+ }
+ 
++/// Only the Gizmondo contacts store exists. Report every other database as
++/// missing in the documented way instead of returning an unimplemented 0,
++/// which old callers take for a valid handle (Microsoft Entertainment Pack).
++fn create_unavailable(ctx: &mut CallCtx<'_>) -> Outcome {
++    fail(ctx, 5, 0)
++}
++
++fn open_unavailable(ctx: &mut CallCtx<'_>) -> Outcome {
++    fail(ctx, 2, INVALID_HANDLE)
++}
++
+ fn open(ctx: &mut CallCtx<'_>) -> Outcome {
+     let volume = ctx.arg_u32(0)?;
+     let oid_ptr = ctx.arg_u32(1)?;
