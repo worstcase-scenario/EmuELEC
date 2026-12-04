@@ -1,0 +1,62 @@
+--- a/frontends/pocket-cli/src/sdl_display.rs
++++ b/frontends/pocket-cli/src/sdl_display.rs
+@@ -33,7 +33,9 @@
+     pump: EventPump,
+     canvas: Canvas<Window>,
+     creator: TextureCreator<WindowContext>,
+-    texture: Option<(Texture, u32, u32)>,
++    // Texture, guest size, (texture size, RGBA).
++    texture: Option<(Texture, u32, u32, (u32, u32, bool))>,
++    rgba: Vec<u8>,
+     dst: Rect,
+     scale: f32,
+     turns: u8,
+@@ -102,6 +104,7 @@
+             canvas,
+             creator,
+             texture: None,
++            rgba: Vec::new(),
+             dst: Rect::new(0, 0, width, height),
+             scale: 1.0,
+             turns: 0,
+@@ -299,6 +302,14 @@
+     fn present(&mut self, state: &mut KernelState) -> Result<()> {
+         let frame = state.presentation_framebuffer().map_err(|e| anyhow!(e))?;
+         let (w, h) = (frame.width, frame.height);
++        // The GPU renderer keeps a higher-density RGBA image next to the guest
++        // pixels; present that one, like the other frontends do.
++        let rgb565 = frame.presentation_rgb565_unadjusted();
++        if rgb565.is_none() {
++            frame.snapshot_presentation_rgba8888_into(&mut self.rgba);
++        }
++        let (tw, th) = frame.presentation_size();
++        let key = (tw, th, rgb565.is_none());
+         // The guest GPU renderer leaves its own EGL context current. SDL
+         // skips a MakeCurrent it believes redundant, so unbind first.
+         if self.gpu.is_some() {
+@@ -309,17 +320,19 @@
+                 sdl2::sys::SDL_GL_MakeCurrent(window, context);
+             }
+         }
+-        if self.texture.as_ref().map(|t| (t.1, t.2)) != Some((w, h)) {
+-            let texture = self
+-                .creator
+-                .create_texture_streaming(PixelFormatEnum::RGB565, w, h)?;
+-            if let Some((old, _, _)) = self.texture.replace((texture, w, h)) {
++        if self.texture.as_ref().map(|t| (t.1, t.2, t.3)) != Some((w, h, key)) {
++            let format = if key.2 { PixelFormatEnum::RGBA32 } else { PixelFormatEnum::RGB565 };
++            let texture = self.creator.create_texture_streaming(format, tw, th)?;
++            if let Some((old, ..)) = self.texture.replace((texture, w, h, key)) {
+                 unsafe { old.destroy() };
+             }
+             self.layout(w, h);
+         }
+         let texture = &mut self.texture.as_mut().unwrap().0;
+-        texture.update(None, &frame.pixels, w as usize * 2)?;
++        match rgb565 {
++            Some(pixels) => texture.update(None, pixels, tw as usize * 2)?,
++            None => texture.update(None, &self.rgba, tw as usize * 4)?,
++        }
+         self.canvas.set_draw_color(Color::BLACK);
+         self.canvas.clear();
+         let angle = self.turns as f64 * 90.0;
