@@ -18,13 +18,14 @@ makeinstall_target() {
 
 
   mkdir -p ${INSTALL}/usr/lib
-    cp -p lib/arm64/gondul/r44p0/gbm/libMali.so ${INSTALL}/usr/lib/libMali.gondul.g12b.so
-    cp -p lib/arm64/gondul/r44p0/gbm/libMali_r1p0.so ${INSTALL}/usr/lib/libMali.gondul.so
-    cp -p $(get_build_dir opengl-meson-r54)/lib/arm64/dvalin/r54p1/wayland/drm/libMali_dmaheap.so ${INSTALL}/usr/lib/libMali.dvalin.so
-    cp -p lib/arm64/valhall/r44p0/wayland/libMali_g57_dmaheap.so ${INSTALL}/usr/lib/libMali.valhall.g57.so
-    cp -p lib/arm64/valhall/r44p0/wayland/libMali_g310_dmaheap.so ${INSTALL}/usr/lib/libMali.valhall.g310.so
+    R54=$(get_build_dir opengl-meson-r54)/lib/arm64
+    cp -p ${R54}/gondul/r54p1/wayland/drm/libMali_dmaheap.so ${INSTALL}/usr/lib/libMali.gondul.g12b.so
+    cp -p ${R54}/gondul/r54p1/wayland/drm/libMali_r1p0_dmaheap.so ${INSTALL}/usr/lib/libMali.gondul.so
+    cp -p ${R54}/dvalin/r54p1/wayland/drm/libMali_dmaheap.so ${INSTALL}/usr/lib/libMali.dvalin.so
+    cp -p ${R54}/valhall/r54p1/wayland/drm/libMali_dmaheap.so ${INSTALL}/usr/lib/libMali.valhall.g57.so
+    cp -p ${R54}/vale/r54p1/wayland/drm/libMali_dmaheap.so ${INSTALL}/usr/lib/libMali.valhall.g310.so
 
-	cp -p lib/arm64/valhall/r44p0/wayland/libMali_g310_dmaheap.so ${SYSROOT_PREFIX}/usr/lib/libMali.so
+    cp -p ${R54}/vale/r54p1/wayland/drm/libMali_dmaheap.so ${SYSROOT_PREFIX}/usr/lib/libMali.so
 
     ln -sf /var/lib/libMali.so ${INSTALL}/usr/lib/libMali.so
 

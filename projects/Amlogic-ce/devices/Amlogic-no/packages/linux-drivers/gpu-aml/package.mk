@@ -16,8 +16,8 @@ PKG_TOOLCHAIN="manual"
 make_target() {
   GPU_DRIVERS_ARCHITECTURE_REVISION="
     bifrost/r54p1:n:n
-    valhall/r44p0:y:n:jm
-    valhall/r44p0:y:y:csf
+    valhall/r54p1-12eac0:y:n:jm
+    valhall/r54p1-12eac0:y:y:csf
   "
 
   for driver_arch_rev in ${GPU_DRIVERS_ARCHITECTURE_REVISION}; do
