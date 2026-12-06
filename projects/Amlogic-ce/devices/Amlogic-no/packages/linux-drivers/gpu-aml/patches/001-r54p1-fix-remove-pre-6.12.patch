@@ -1,0 +1,22 @@
+--- a/bifrost/r54p1/kernel/drivers/gpu/arm/midgard/mali_kbase_core_linux.c
++++ b/bifrost/r54p1/kernel/drivers/gpu/arm/midgard/mali_kbase_core_linux.c
+@@ -6141,19 +6141,6 @@
+ 
+ #if (KERNEL_VERSION(6, 12, 0) > LINUX_VERSION_CODE)
+ static int kbase_platform_device_remove(struct platform_device *pdev)
+-{
+-	struct kbase_device *kbdev = to_kbase_device(&pdev->dev);
+-	struct kbase_mem_dmabuf_list *entry, *tmp;
+-
+-	if (!kbdev)
+-		return -ENODEV;
+-
+-	kbase_device_term(kbdev);
+-	dev_set_drvdata(kbdev->dev, NULL);
+-	kbase_device_free(kbdev);
+-
+-	return 0;
+-}
+ #else
+ static void kbase_platform_device_remove(struct platform_device *pdev)
+ #endif
