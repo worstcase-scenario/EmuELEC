@@ -1,0 +1,13 @@
+--- a/valhall/r44p0/kernel/drivers/gpu/arm/midgard/mali_kbase_core_linux.c
++++ b/valhall/r44p0/kernel/drivers/gpu/arm/midgard/mali_kbase_core_linux.c
+@@ -6204,9 +6204,7 @@
+ };
+ 
+ #if IS_ENABLED(CONFIG_OF)
+-static const struct of_device_id kbase_dt_ids[] = { { .compatible = "arm,malit6xx" },
+-						    { .compatible = "arm,mali-midgard" },
+-						    { .compatible = "arm,mali-bifrost" },
++static const struct of_device_id kbase_dt_ids[] = {
+ 						    { .compatible = "arm,mali-valhall" },
+ 						    { /* sentinel */ } };
+ MODULE_DEVICE_TABLE(of, kbase_dt_ids);
