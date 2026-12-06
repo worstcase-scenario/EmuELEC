@@ -3286,6 +3286,31 @@
       ]
     },
     {
+      "name": "laseractive",
+      "fullname": "LaserActive Mega LD",
+      "manufacturer": "Pioneer",
+      "release": "1993",
+      "hardware": "console",
+      "path": "/storage/roms/laseractive",
+      "platform": "laseractive",
+      "theme": "laseractive",
+      "command": "default",
+      "extensions": [
+        ".mmi"
+      ],
+      "emulators": [
+        {
+          "name": "libretro",
+          "cores": [
+            {
+              "name": "genesis_plus_gx_megald",
+              "default": true
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "dreamcast",
       "fullname": "Sega Dreamcast",
       "manufacturer": "Sega",
