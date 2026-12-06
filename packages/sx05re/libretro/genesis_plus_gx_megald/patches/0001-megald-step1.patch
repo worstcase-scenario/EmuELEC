@@ -1,0 +1,1727 @@
+diff --git a/core/cd_hw/cdd.c b/core/cd_hw/cdd.c
+index 7595d00..37f4aae 100644
+--- a/core/cd_hw/cdd.c
++++ b/core/cd_hw/cdd.c
+@@ -233,6 +233,12 @@ void cdd_reset(void)
+ 
+   /* clear CD-DA output */
+   cdd.audio[0] = cdd.audio[1] = 0;
++
++  /* reset Mega LD drive state */
++  if (scd.type == CD_TYPE_MEGALD)
++  {
++    megald_cdd_reset();
++  }
+ }
+ 
+ int cdd_context_save(uint8 *state)
+@@ -1852,6 +1858,127 @@ static void cdd_read_subcode(void)
+   }
+ }
+ 
++/*--------------------------------------------------------------------------*/
++/* Mega LD drive helpers (used by PD6103A emulation)                        */
++/*--------------------------------------------------------------------------*/
++int cdd_ld_loaded(void) { return cdd.loaded; }
++int cdd_ld_lba(void) { return cdd.lba; }
++int cdd_ld_track(void) { return (cdd.index < cdd.toc.last) ? (cdd.index + 1) : 0xaa; }
++int cdd_ld_last_track(void) { return cdd.toc.last; }
++int cdd_ld_leadout_lba(void) { return cdd.toc.end; }
++
++int cdd_ld_track_lba(int track)
++{
++  return ((track > 0) && (track <= cdd.toc.last)) ? cdd.toc.tracks[track - 1].start : 0;
++}
++
++int cdd_ld_track_audio(int track)
++{
++  return ((track > 0) && (track <= cdd.toc.last)) && (cdd.toc.tracks[track - 1].type == TYPE_AUDIO);
++}
++
++/* seek latency is reported as seeking status */
++int cdd_ld_status(void)
++{
++  return cdd.latency ? CD_SEEK : cdd.status;
++}
++
++/* play/pause (also sets the status reached at the end of a pending seek) */
++void cdd_ld_set_status(int status)
++{
++  cdd.status = status;
++  if (status != CD_PLAY)
++  {
++    /* no audio track playing */
++    scd.regs[0x36>>1].byte.h = 0x01;
++  }
++}
++
++static void cdd_ld_park(int status)
++{
++  cdd.latency = 0;
++  cdd.index = cdd.lba = 0;
++  cdd_ld_set_status(status);
++}
++
++void cdd_ld_insert(void) { cdd_ld_park(cdd.loaded ? CD_TOC : NO_DISC); }
++void cdd_ld_stop(void) { cdd_ld_park(cdd.loaded ? CD_TOC : NO_DISC); }
++void cdd_ld_eject(void) { cdd_ld_park(NO_DISC); }
++
++/* normalized radial sector position, used for seek latency (as in ares) */
++static double cdd_ld_position(int lba)
++{
++  const double sectors = 7500.0 + 330000.0 + 6750.0;
++  const double inner = 0.024 * 0.024;
++  const double outer = 0.058 * 0.058;
++  return sqrt((lba - 7500) / sectors * (outer - inner) + inner) / (0.058 - 0.024);
++}
++
++static void cdd_ld_locate(int lba, int index)
++{
++  /* reposition audio track & subcode streams */
++  if ((index < cdd.toc.last) && (cdd.toc.tracks[index].type == TYPE_AUDIO))
++  {
++    cdd_seek_audio(index, (lba < cdd.toc.tracks[index].start) ? cdd.toc.tracks[index].start : lba);
++  }
++  if (cdd.toc.sub && (lba >= 0))
++  {
++    cdStreamSeek(cdd.toc.sub, lba * 96, SEEK_SET);
++  }
++  cdd.lba = lba;
++  cdd.index = index;
++}
++
++void cdd_ld_seek(int lba, int paused)
++{
++  int index = 0;
++
++  /* stay within the mounted disc */
++  if (lba > cdd.toc.end)
++  {
++    lba = cdd.toc.end;
++  }
++
++  cdd.latency = 20 + (uint32)(10.0 * fabs(cdd_ld_position(cdd.lba) - cdd_ld_position(lba)));
++
++  while ((cdd.toc.tracks[index].end <= lba) && (index < cdd.toc.last))
++    index++;
++  cdd_ld_locate(lba, index);
++
++  /* status reached once seeking has ended, no audio track playing yet */
++  cdd.status = paused ? CD_PAUSE : CD_PLAY;
++  scd.regs[0x36>>1].byte.h = 0x01;
++}
++
++static void cdd_ld_advance(void)
++{
++  int lba = cdd.lba + megald_sector_step();
++  int index = cdd.index;
++
++  /* stop when leaving the disc area */
++  if ((lba < -150) || (lba >= cdd.toc.end))
++  {
++    cdd_ld_set_status((lba < 0) ? CD_LEADIN : CD_END);
++    return;
++  }
++
++  while (lba >= cdd.toc.tracks[index].end)
++    index++;
++  while ((index > 0) && (lba < cdd.toc.tracks[index - 1].end))
++    index--;
++
++  if ((lba != (cdd.lba + 1)) || (index != cdd.index))
++  {
++    cdd_ld_locate(lba, index);
++  }
++  else
++  {
++    cdd.lba = lba;
++  }
++
++  megald_sector_update(lba + 150);
++}
++
+ void cdd_update(void)
+ {  
+ #ifdef LOG_CDD
+@@ -1911,20 +2038,28 @@ void cdd_update(void)
+         cdc_decoder_update(0);
+       }
+ 
+-      /* read next sector */
+-      cdd.lba++;
+-
+-      /* check end of current track */
+-      if (cdd.lba >= cdd.toc.tracks[cdd.index].end)
++      if (scd.type == CD_TYPE_MEGALD)
++      {
++        /* Mega LD playback modes can hold, step or scan */
++        cdd_ld_advance();
++      }
++      else
+       {
+-        /* seek to next track start (assuming it can only be an audio track) */
+-        cdd_seek_audio(cdd.index + 1, cdd.toc.tracks[cdd.index + 1].start);
++        /* read next sector */
++        cdd.lba++;
+ 
+-        /* increment current track index */
+-        cdd.index++;
++        /* check end of current track */
++        if (cdd.lba >= cdd.toc.tracks[cdd.index].end)
++        {
++          /* seek to next track start (assuming it can only be an audio track) */
++          cdd_seek_audio(cdd.index + 1, cdd.toc.tracks[cdd.index + 1].start);
++
++          /* increment current track index */
++          cdd.index++;
+ 
+-        /* PAUSE between tracks */
+-        scd.regs[0x36>>1].byte.h = 0x01;
++          /* PAUSE between tracks */
++          scd.regs[0x36>>1].byte.h = 0x01;
++        }
+       }
+     }
+     else
+diff --git a/core/cd_hw/cdd.h b/core/cd_hw/cdd.h
+index a96dc7d..74d16cc 100644
+--- a/core/cd_hw/cdd.h
++++ b/core/cd_hw/cdd.h
+@@ -67,6 +67,7 @@
+ #define CD_TRACK_MOVE 0x0A  /* unused */
+ #define NO_DISC       0x0B
+ #define CD_END        0x0C
++#define CD_LEADIN     0x0D  /* Mega LD only */
+ #define CD_TRAY       0x0E  /* unused */
+ #define CD_TEST       0x0F  /* unusec */
+ 
+diff --git a/core/cd_hw/megald.cpp b/core/cd_hw/megald.cpp
+new file mode 100644
+index 0000000..29f750a
+--- /dev/null
++++ b/core/cd_hw/megald.cpp
+@@ -0,0 +1,1318 @@
++/***************************************************************************************
++ *  Genesis Plus
++ *  Pioneer LaserActive Mega LD (PAC-S) PD6103A register block
++ *
++ *  Port of MCD::LD from ares (ares/md/mcd/megald.cpp, cdd.cpp):
++ *
++ *  Copyright (c) 2004-2025 ares team, Near et al
++ *
++ *  Permission to use, copy, modify, and/or distribute this software for any
++ *  purpose with or without fee is hereby granted, provided that the above
++ *  copyright notice and this permission notice appear in all copies.
++ *
++ *  THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
++ *  WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
++ *  MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
++ *  ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
++ *  WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
++ *  ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
++ *  OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
++ *
++ *  Not ported yet: analog video (frame decoding, VBI biphase codes, scanline
++ *  mixing), analog audio mixing, MMI media loading, savestates.
++ *
++ ****************************************************************************************/
++#include <cmath>
++#include <cstdlib>
++#include <cstdint>
++#include <cstddef>
++#include "megald.h"
++
++namespace {
++
++typedef uint8_t u8;
++typedef int32_t s32;
++
++// Minimal stand-in for nall::Natural<N>: masked unsigned value with .bit() proxies that write through.
++template<unsigned Bits> struct Nat {
++  enum : unsigned { Mask = (1u << Bits) - 1 };
++  unsigned v;
++
++  struct Ref {
++    Nat& n; unsigned lo, mask;
++    operator unsigned() const { return (n.v & mask) >> lo; }
++    Ref& operator=(unsigned x) { n.v = (n.v & ~mask) | ((x << lo) & mask); return *this; }
++    Ref& operator=(const Ref& r) { return *this = (unsigned)r; }
++  };
++
++  constexpr Nat(unsigned x = 0) : v(x & Mask) {}
++  template<unsigned B> constexpr Nat(const Nat<B>& x) : v(x.v & Mask) {}
++  operator unsigned() const { return v; }
++  Nat& operator=(unsigned x) { v = x & Mask; return *this; }
++  Nat& operator--() { v = (v - 1) & Mask; return *this; }
++  Ref bit(unsigned i) { return {*this, i, 1u << i}; }
++  Ref bit(unsigned lo, unsigned hi) {
++    if (lo > hi) { unsigned t = lo; lo = hi; hi = t; }
++    return {*this, lo, ((1u << (hi - lo + 1)) - 1) << lo};
++  }
++  unsigned bit(unsigned i) const { return (v >> i) & 1; }
++  unsigned bit(unsigned lo, unsigned hi) const { return (v >> lo) & ((1u << (hi - lo + 1)) - 1); }
++};
++typedef Nat<1> n1; typedef Nat<3> n3; typedef Nat<7> n7; typedef Nat<8> n8;
++typedef Nat<1> u1; typedef Nat<3> u3; typedef Nat<4> u4;
++
++namespace BCD {
++  u8 encode(u8 value) { return value / 10 << 4 | value % 10; }
++  u8 decode(u8 value) { return (value >> 4) * 10 + (value & 15); }
++}
++
++namespace CD {
++  s32 ABAtoLBA(s32 aba) { return aba - 150; }
++  // nall::CD::MSF::fromABA (an invalid position yields 00:00:FF)
++  void fromABA(s32 frames, u8& minute, u8& second, u8& frame) {
++    if (frames < 0) frames = 100 * 60 * 75 + frames;
++    if (frames < 0 || frames >= 100 * 60 * 75) { minute = 0; second = 0; frame = 0xff; return; }
++    minute = frames / (60 * 75) % 100;
++    second = frames / 75 % 60;
++    frame = frames % 75;
++  }
++  void fromLBA(s32 lba, u8& minute, u8& second, u8& frame) { fromABA(lba + 150, minute, second, frame); }
++}
++
++struct LD;
++
++// ares MCD::CDD helper API on top of the GPGX drive (status values match ares and GPGX CDD codes)
++struct CDD {
++  struct Status { enum : unsigned { Stopped = 0x0, Playing = 0x1, Seeking = 0x2, Paused = 0x4 }; };
++
++  bool stopPointEnabled;
++  s32 targetStopPoint;
++  s32 sectorRepeatCount;
++
++  unsigned status() { return cdd_ld_status(); }
++  void setStatus(unsigned status) { cdd_ld_set_status(status); }
++  void insert() { cdd_ld_insert(); }
++  void eject() { cdd_ld_eject(); }
++  void stop() { cdd_ld_stop(); }
++  void play() { cdd_ld_set_status(Status::Playing); }
++  void pause() { cdd_ld_set_status(Status::Paused); }
++  void seekToTime(u8 hour, u8 minute, u8 second, u8 frame, bool startPaused) {
++    seekToSector(lbaFromTime(hour, minute, second, frame), startPaused);
++  }
++  void seekToRelativeTime(n7 track, u8 minute, u8 second, u8 frame, bool startPaused) {
++    if ((track < getFirstTrack()) || (track > getLastTrack())) return;
++    seekToSector(cdd_ld_track_lba(track) + ((s32)minute * 60 * 75 + (s32)second * 75 + (s32)frame), startPaused);
++  }
++  void seekToSector(s32 lba, bool startPaused) { cdd_ld_seek(lba, startPaused); }
++  void seekToTrack(n7 track, bool startPaused) { seekToSector(cdd_ld_track_lba(track), startPaused); }
++  n7 getTrackCount() { return (getLastTrack() - getFirstTrack()) + 1; }
++  n7 getFirstTrack() { return cdd_ld_last_track() ? 1 : 0; }
++  n7 getLastTrack() { return cdd_ld_last_track(); }
++  n7 getCurrentTrack() { return cdd_ld_track(); }
++  s32 getCurrentSectorAsABA() { return cdd_ld_lba() + 150; }
++  void getCurrentTimecode(u8& minute, u8& second, u8& frame) { CD::fromLBA(cdd_ld_lba(), minute, second, frame); }
++  void getCurrentTrackRelativeTimecode(u8& minute, u8& second, u8& frame) {
++    CD::fromABA(cdd_ld_lba() - cdd_ld_track_lba(getCurrentTrack()), minute, second, frame);
++  }
++  void getLeadOutTimecode(u8& minute, u8& second, u8& frame) { CD::fromLBA(cdd_ld_leadout_lba(), minute, second, frame); }
++  void getTrackTocData(n7 track, u8& flags, u8& minute, u8& second, u8& frame) {
++    CD::fromLBA(cdd_ld_track_lba(track), minute, second, frame);
++    flags = isTrackAudio(track) ? 0x0 : 0x4;
++  }
++  s32 abaFromTime(u8 hour, u8 minute, u8 second, u8 frame) {
++    return ((((((s32)hour * 60) + (s32)minute) * 60) + (s32)second) * 75) + (s32)frame;
++  }
++  s32 lbaFromTime(u8 hour, u8 minute, u8 second, u8 frame) { return CD::ABAtoLBA(abaFromTime(hour, minute, second, frame)); }
++  bool isTrackAudio(n7 track) { return cdd_ld_track_audio(track); }
++  bool isDiscLoaded() { return cdd_ld_loaded(); }
++  bool isDiscLaserdisc() { return isDiscLoaded(); }  // Mega LD mode: the loaded disc is treated as a laserdisc
++  bool isLaserdiscClv();
++  bool isLaserdiscDigitalAudioPresent();
++};
++
++struct LD {
++  auto read(unsigned address) -> n8;
++  auto write(unsigned address, n8 data) -> void;
++  auto getOutputRegisterValue(int regNum) -> n8;
++  auto processInputRegisterWrite(int regNum, n8 data, n8 previousData, bool wasDeferredRegisterWrite) -> void;
++  auto resetSeekTargetToDefault() -> void;
++  auto liveSeekRegistersContainsLatchableTarget() const -> bool;
++  auto latchSeekTargetFromCurrentState() -> bool;
++  auto performSeekWithLatchedState() -> void;
++  auto updateStopPointWithCurrentState() -> void;
++  auto zeroBasedFrameIndexFromABA(s32 aba, bool processLeadIn = false) -> s32;
++  auto abaFromZeroBasedFrameIndex(s32 frameIndex) -> s32;
++  auto VideoTimeToRedbookTime(u8& hours, u8& minutes, u8& seconds, u8& frames) -> void;
++  auto handleStopPointReached(s32 aba) -> void;
++  auto updateCurrentVideoFrameNumber(s32 aba) -> void;
++  auto loadCurrentVideoFrameIntoBuffer() -> void {}           // stub: no analog video yet
++  auto decodeBiphaseCodeFromScanline(int lineNo) -> unsigned { return 0; }  // stub: no VBI data yet
++  auto power(bool reset, bool gateArrayReset) -> void;
++
++  enum class SeekPointReg { Chapter, HoursOrFrameH, MinutesOrFrameM, SecondsOrFrameL, Frames };
++  enum class SeekMode { SeekToRedbookTime, SeekToRedbookRelativeTime, SeekToVideoFrame, SeekToVideoTime };
++
++  // Without MMI media info the disc is a 30cm CAV side A with digital audio and no analog video frames.
++  struct AnalogVideoFrameIndex {
++    bool isCLV = false;
++    int sideNo = 0;
++    bool hasDigitalAudio = true;
++    size_t leadInFrameCount = 0;
++    size_t activeVideoFrameCount = 0;
++    size_t leadOutFrameCount = 0;
++
++    s32 frameSkipBaseFrame;
++    s32 frameSkipCounter;
++    s32 currentVideoFrameIndex;
++    n1 currentVideoFrameLeadIn;
++    n1 currentVideoFrameLeadOut;
++    n1 currentVideoFrameFieldSelectionEnabled[2];
++    n1 currentVideoFrameFieldSelectionEvenField[2];
++    n1 currentVideoFrameBlanked;
++    n1 digitalMemoryFrameLatched;
++    int drawIndex;
++  } video;
++
++  static constexpr double videoFramesPerSecond = 30.0 / 1.001;
++  static const size_t inputRegisterCount = 0x20;
++  static const size_t outputRegisterCount = 0x20;
++  n8 inputRegs[inputRegisterCount];
++  n8 inputFrozenRegs[inputRegisterCount];
++  n8 outputRegs[outputRegisterCount];
++  n8 outputFrozenRegs[outputRegisterCount];
++  n8 outputRegsWrittenData[outputRegisterCount];
++  n8 outputRegsWrittenCooldownTimer[outputRegisterCount];
++  n1 areInputRegsFrozen;
++  n1 areOutputRegsFrozen;
++  n1 operationErrorFlag1;
++  n1 operationErrorFlag2;
++  n1 operationErrorFlag3;
++  n1 seekEnabled;
++  n3 currentSeekMode;
++  n1 currentSeekModeTimeFormat;
++  n1 currentSeekModeRepeat;
++  n8 analogAudioAttenuationLeft;
++  n8 analogAudioAttenuationRight;
++  n1 analogAudioFadeToMutedLeft;
++  n1 analogAudioFadeToMutedRight;
++
++  // Currently latched seek point
++  u8 activeSeekMode;
++  n8 seekPointRegs[5];
++
++  // Currently latched stop point
++  n8 stopPointRegs[5];
++  n1 reachedStopPoint;
++  n1 reachedStopPointPreviously;
++
++  u4 currentPlaybackMode;
++  u3 currentPlaybackSpeed;
++  u1 currentPlaybackDirection;
++  n8 targetDriveState;
++  n8 currentDriveState;
++  n1 targetPauseState;
++  n1 currentPauseState;
++  n1 seekPerformedSinceLastFrameUpdate;
++  n8 driveStateChangeDelayCounter;
++  n8 selectedTrackInfo;
++};
++
++struct MCD {
++  CDD cdd;
++  LD ld;
++} mcd;
++
++bool CDD::isLaserdiscClv() { return isDiscLaserdisc() && mcd.ld.video.isCLV; }
++bool CDD::isLaserdiscDigitalAudioPresent() { return mcd.ld.video.hasDigitalAudio; }
++
++auto LD::read(unsigned address) -> n8 {
++  bool isOutput = (address & 0x80);
++  u8 regNum = (address & 0x3f) >> 1;
++
++  n8 data = 0;
++  if (!isOutput) {
++    // Reading back the input registers always returns the last written value to that register
++    data = areInputRegsFrozen ? inputFrozenRegs[regNum] : inputRegs[regNum];
++  } else if (outputRegsWrittenCooldownTimer[regNum] > 0) {
++    // Output registers retain written values for a short time before driven lines revert. The NEC PAC bios relies on this.
++    --outputRegsWrittenCooldownTimer[regNum];
++    data = outputRegsWrittenData[regNum];
++  } else if (areOutputRegsFrozen) {
++    data = outputFrozenRegs[regNum];
++  } else {
++    data = getOutputRegisterValue(regNum);
++  }
++  return data;
++}
++
++auto LD::write(unsigned address, n8 data) -> void {
++  bool isOutput = (address & 0x80);
++  u8 regNum = (address & 0x3f) >> 1;
++
++  if (!isOutput) {
++    // Register 0x00 contains the "frozen" input and output state selection bits, handled first.
++    if (regNum == 0x00) {
++      if (areInputRegsFrozen) {
++        inputFrozenRegs[regNum] = data;
++      }
++
++      auto previousOutputRegsFrozenState = areOutputRegsFrozen;
++      areOutputRegsFrozen = data.bit(6);
++      if (areOutputRegsFrozen && !previousOutputRegsFrozenState) {
++        for (size_t i = 0; i < outputRegisterCount; ++i) {
++          outputFrozenRegs[i] = outputRegs[i] = getOutputRegisterValue(i);
++        }
++      }
++
++      auto previousInputRegsFrozenState = areInputRegsFrozen;
++      areInputRegsFrozen = !data.bit(7);
++      if (!areInputRegsFrozen && previousInputRegsFrozenState) {
++        // Unfreezing applies all frozen input registers: seek registers first (latching a target if possible), then
++        // the mechanical drive state, then the playback mode, then everything else (reg 0x00 may trigger a seek).
++        n8 seekRegsPreviousState[6];
++        for (int i = 0; i < 6; ++i) {
++          seekRegsPreviousState[i] = inputRegs[0x06 + i];
++          inputRegs[0x06 + i] = inputFrozenRegs[0x06 + i];
++        }
++        if (liveSeekRegistersContainsLatchableTarget()) {
++          latchSeekTargetFromCurrentState();
++        }
++        processInputRegisterWrite(0x02, inputFrozenRegs[0x02], inputRegs[0x02], true);
++        processInputRegisterWrite(0x03, inputFrozenRegs[0x03], inputRegs[0x03], true);
++        for (size_t i = 0; i < inputRegisterCount; ++i) {
++          n8 previousData = ((i >= 0x06) && (i <= 0x0B) ? seekRegsPreviousState[i - 0x06] : inputRegs[i]);
++          processInputRegisterWrite(i, inputFrozenRegs[i], previousData, true);
++        }
++      } else if (areInputRegsFrozen && !previousInputRegsFrozenState) {
++        for (size_t i = 0; i < inputRegisterCount; ++i) {
++          inputFrozenRegs[i] = inputRegs[i];
++        }
++      }
++    }
++
++    if (areInputRegsFrozen) {
++      inputFrozenRegs[regNum] = data;
++      // Only the analog mixing registers take effect while frozen
++      if (regNum >= 0x19) {
++        processInputRegisterWrite(regNum, data, inputRegs[regNum], false);
++      }
++    } else {
++      processInputRegisterWrite(regNum, data, inputRegs[regNum], false);
++    }
++  } else if (areOutputRegsFrozen) {
++    if (regNum == 0x00) {
++      // Bit 7 still updates while frozen, bit 6 doesn't. Bits 1-5 are not driven and retain written values.
++      outputFrozenRegs[regNum] = (data & 0x7F) | (outputRegs[regNum] & 0x80);
++      outputRegs[regNum] = (data & 0x3E) | (outputRegs[regNum] & 0xC1);
++    } else {
++      outputFrozenRegs[regNum] = data;
++      if (regNum >= 0x1A) {
++        // Registers 0x1A-0x1F are not driven and retain all values written
++        outputRegs[regNum] = data;
++      }
++    }
++  } else {
++    outputRegsWrittenData[regNum] = data;
++    outputRegsWrittenCooldownTimer[regNum] = 5;
++    if (regNum == 0x00) {
++      outputRegs[regNum] = (data & 0x3E) | (outputRegs[regNum] & 0xC1);
++    } else if (regNum >= 0x1A) {
++      outputRegs[regNum] = data;
++    }
++  }
++}
++
++auto LD::getOutputRegisterValue(int regNum) -> n8 {
++  n8 previousData = outputRegs[regNum];
++  n8 data = previousData;
++
++  u8 flags;
++  u8 minute;
++  u8 second;
++  u8 frame;
++  switch (regNum) {
++  case 0x00:
++    data.bit(7) = 1;
++    data.bit(6) = 0;
++    data.bit(0) = inputRegs[0x00].bit(0);
++    break;
++  case 0x01:
++    data = 0;
++    data.bit(7) = 1;
++    break;
++  case 0x02:
++    // Media type: 0x80 LD loaded, 0xC5/0xC6 CAV/CLV LD spun up, 0x20 CD, bit 4 tray closed and empty
++    data = 0;
++    if (currentDriveState < 0x02) {
++      data = 0x00;
++    } else if (!mcd.cdd.isDiscLoaded()) {
++      data.bit(4) = 1;
++    } else if (mcd.cdd.isDiscLaserdisc()) {
++      data = (currentDriveState >= 0x04) ? (mcd.cdd.isLaserdiscClv() ? 0xC6 : 0xC5) : 0x80;
++    } else {
++      data = 0x20;
++    }
++    break;
++  case 0x03:
++    // Disc present (bit 3) and LD side (bits 6-7) while spun up, retained when spun down, cleared when tray open
++    if (currentDriveState < 0x02) {
++      data = 0;
++    } else if (currentDriveState < 0x04) {
++    } else {
++      data.bit(3) = mcd.cdd.isDiscLoaded();
++      if (mcd.cdd.isDiscLoaded() && mcd.cdd.isDiscLaserdisc()) {
++        data.bit(6, 7) = (video.sideNo > 1 ? 0b10 : 0b01);
++      } else {
++        data.bit(6, 7) = 0;
++      }
++    }
++    break;
++  case 0x04:
++    data = 0;
++    data.bit(5) = !mcd.cdd.isDiscLoaded() || !mcd.cdd.isDiscLaserdisc() || (currentDriveState < 0x04);
++    if (!mcd.cdd.isDiscLoaded() || mcd.cdd.isDiscLaserdisc() || (currentDriveState < 0x02)) {
++      data.bit(7) = inputRegs[0x0D].bit(4);
++    }
++    if (mcd.cdd.isDiscLoaded() && mcd.cdd.isDiscLaserdisc() && (currentDriveState >= 0x04)) {
++      data.bit(0, 3) = (mcd.cdd.isTrackAudio(mcd.cdd.getCurrentTrack()) ? 0x0C : 0x0E);
++    } else if (mcd.cdd.isDiscLoaded() && !mcd.cdd.isDiscLaserdisc() && (currentDriveState >= 0x04)) {
++      data.bit(0, 3) = 0x2;
++    }
++    break;
++  case 0x05:
++    data = 0x7F; // Pressed button ID: none
++    break;
++  case 0x06:
++    // Current mechanical drive state (bits 0-3), busy (bit 7), seeking (bit 5), pause (bit 4). Drive state changes
++    // are reported after a few reads in the busy state, as some BIOS routines need to see the busy state once.
++    if ((previousData.bit(0, 3) != currentDriveState) || (driveStateChangeDelayCounter > 0)) {
++      if ((previousData.bit(7) != 1) || (driveStateChangeDelayCounter == 0)) {
++        static const unsigned int ChangeDelayCount = 10;
++        driveStateChangeDelayCounter = ChangeDelayCount;
++      } else if (driveStateChangeDelayCounter == 1) {
++        data.bit(0, 3) = currentDriveState;
++        driveStateChangeDelayCounter = 0;
++      } else {
++        --driveStateChangeDelayCounter;
++      }
++    }
++
++    // Seek busy must stay set until the first frame update after a seek (Pyramid Patrol, Melon Brains)
++    if ((data.bit(0, 3) == 5) && ((mcd.cdd.status() == CDD::Status::Seeking) || ((mcd.cdd.status() == CDD::Status::Playing) && seekPerformedSinceLastFrameUpdate))) {
++      data.bit(7) = 1;
++      data.bit(5) = 1;
++    } else {
++      data.bit(7) = (driveStateChangeDelayCounter > 0);
++      data.bit(5) = 0;
++    }
++
++    data.bit(4) = currentPauseState || targetPauseState;
++    break;
++  case 0x07:
++    data.bit(4, 7) = currentPlaybackMode;
++    data.bit(3) = currentPlaybackDirection;
++    data.bit(0, 2) = currentPlaybackSpeed;
++
++    if (reachedStopPoint) {
++      // At a stop point the hardware reports single-frame step mode at speed 0
++      data = 0x20;
++    } else if ((currentPlaybackMode == 0x02) && (currentPlaybackSpeed == 0x00)) {
++      data.bit(3) = false;
++    }
++    break;
++  case 0x08:
++    data.bit(7) = mcd.cdd.isDiscLoaded() && mcd.cdd.isDiscLaserdisc() && (currentDriveState >= 5);
++    data.bit(6) = mcd.cdd.isDiscLoaded() && ((!mcd.cdd.isDiscLaserdisc() && (currentDriveState >= 2)) || (mcd.cdd.isDiscLaserdisc() && (currentDriveState >= 4)));
++    data.bit(0) = mcd.cdd.isDiscLoaded() && (currentDriveState >= 4);
++    break;
++  case 0x09:
++    data.bit(4) = operationErrorFlag1;
++    data.bit(1) = operationErrorFlag2;
++    data.bit(0) = operationErrorFlag3;
++    break;
++  case 0x0A: data = inputRegs[0x06]; break;
++  case 0x0B: data = inputRegs[0x07]; break;
++  case 0x0C: data = inputRegs[0x08]; break;
++  case 0x0D: data = inputRegs[0x09]; break;
++  case 0x0E: data = inputRegs[0x0A]; break;
++  case 0x0F: data = inputRegs[0x0B]; break;
++  case 0x10: data = inputRegs[0x05]; break;
++  case 0x11:
++    // Redbook control flags (bits 4-7) and data valid (bits 0-3) for the selected track info
++    if (selectedTrackInfo > mcd.cdd.getTrackCount()) {
++      data = 0;
++    } else {
++      auto trackToQuery = (selectedTrackInfo == 0 ? mcd.cdd.getCurrentTrack() : (n7)selectedTrackInfo);
++      mcd.cdd.getTrackTocData(trackToQuery, flags, minute, second, frame);
++      data.bit(4, 7) = flags;
++      data.bit(0, 3) = 0x01;
++    }
++    break;
++  case 0x12:
++    if ((selectedTrackInfo == 0xA0) || (selectedTrackInfo == 0xB0)) {
++      data = BCD::encode(mcd.cdd.getFirstTrack());
++    } else if ((selectedTrackInfo == 0xA1) || (selectedTrackInfo == 0xB1)) {
++      mcd.cdd.getLeadOutTimecode(minute, second, frame);
++      data = BCD::encode(minute);
++    } else if (((selectedTrackInfo == 0) || (selectedTrackInfo == 0xFF)) && (mcd.cdd.getTrackCount() > 0)) {
++      mcd.cdd.getCurrentTimecode(minute, second, frame);
++      data = BCD::encode(minute);
++    } else if (selectedTrackInfo > mcd.cdd.getTrackCount()) {
++      data = 0xFF;
++    } else {
++      mcd.cdd.getTrackTocData(selectedTrackInfo, flags, minute, second, frame);
++      data = BCD::encode(minute);
++    }
++    break;
++  case 0x13:
++    if ((selectedTrackInfo == 0xA0) || (selectedTrackInfo == 0xB0)) {
++      data = BCD::encode(mcd.cdd.getTrackCount());
++    } else if ((selectedTrackInfo == 0xA1) || (selectedTrackInfo == 0xB1)) {
++      mcd.cdd.getLeadOutTimecode(minute, second, frame);
++      data = BCD::encode(second);
++    } else if (((selectedTrackInfo == 0) || (selectedTrackInfo == 0xFF)) && (mcd.cdd.getTrackCount() > 0)) {
++      mcd.cdd.getCurrentTimecode(minute, second, frame);
++      data = BCD::encode(second);
++    } else if (selectedTrackInfo > mcd.cdd.getTrackCount()) {
++      data = 0xFF;
++    } else {
++      mcd.cdd.getTrackTocData(selectedTrackInfo, flags, minute, second, frame);
++      data = BCD::encode(second);
++    }
++    break;
++  case 0x14:
++    if ((selectedTrackInfo == 0xA0) || (selectedTrackInfo == 0xB0)) {
++      data = 0x00;
++    } else if ((selectedTrackInfo == 0xA1) || (selectedTrackInfo == 0xB1)) {
++      mcd.cdd.getLeadOutTimecode(minute, second, frame);
++      data = BCD::encode(frame);
++    } else if (((selectedTrackInfo == 0) || (selectedTrackInfo == 0xFF)) && (mcd.cdd.getTrackCount() > 0)) {
++      mcd.cdd.getCurrentTimecode(minute, second, frame);
++      data = BCD::encode(frame);
++    } else if (selectedTrackInfo > mcd.cdd.getTrackCount()) {
++      data = 0xFF;
++    } else {
++      mcd.cdd.getTrackTocData(selectedTrackInfo, flags, minute, second, frame);
++      data = BCD::encode(frame);
++    }
++    break;
++  case 0x15:
++    // Current track: BCD while playing, 0x01 when spun down, 0x00 when the tray is open or empty
++    if (mcd.cdd.isDiscLoaded() && (currentDriveState >= 5)) {
++      data = BCD::encode(mcd.cdd.getCurrentTrack());
++    } else if (mcd.cdd.isDiscLoaded() && (currentDriveState >= 2)) {
++      data = 0x01;
++    } else {
++      data = 0x00;
++    }
++    break;
++  case 0x16:
++    // CAV: frame number digit 1, CLV: hours, CD: track subdivision
++    data = 0;
++    if (mcd.cdd.isDiscLoaded() && (currentDriveState >= 5)) {
++      if (mcd.cdd.isDiscLaserdisc()) {
++        auto frameNumber = zeroBasedFrameIndexFromABA(mcd.cdd.getCurrentSectorAsABA()) + 1;
++        if (mcd.cdd.isLaserdiscClv()) {
++          data = BCD::encode((frameNumber / (60 * 60 * 30)) % 60);
++        } else {
++          data = BCD::encode((frameNumber / (100 * 100)) % 100);
++        }
++      } else {
++        data = 0x01;
++      }
++    }
++    break;
++  case 0x17:
++    // CAV: frame number digits 2-3, CLV: minutes, CD: track relative minutes
++    data = 0;
++    if (mcd.cdd.isDiscLoaded() && (currentDriveState >= 5)) {
++      if (mcd.cdd.isDiscLaserdisc()) {
++        auto frameNumber = zeroBasedFrameIndexFromABA(mcd.cdd.getCurrentSectorAsABA()) + 1;
++        if (mcd.cdd.isLaserdiscClv()) {
++          data = BCD::encode((frameNumber / (60 * 30)) % 60);
++        } else {
++          data = BCD::encode((frameNumber / 100) % 100);
++        }
++      } else {
++        mcd.cdd.getCurrentTrackRelativeTimecode(minute, second, frame);
++        data = BCD::encode(minute);
++      }
++    }
++    break;
++  case 0x18:
++    // CAV: frame number digits 4-5, CLV: seconds, CD: track relative seconds
++    data = 0;
++    if (mcd.cdd.isDiscLoaded() && (currentDriveState >= 5)) {
++      if (mcd.cdd.isDiscLaserdisc()) {
++        auto frameNumber = zeroBasedFrameIndexFromABA(mcd.cdd.getCurrentSectorAsABA()) + 1;
++        if (mcd.cdd.isLaserdiscClv()) {
++          data = BCD::encode((frameNumber / 30) % 60);
++        } else {
++          data = BCD::encode(frameNumber % 100);
++        }
++      } else {
++        mcd.cdd.getCurrentTrackRelativeTimecode(minute, second, frame);
++        data = BCD::encode(second);
++      }
++    }
++    break;
++  case 0x19:
++    // CAV: 0, CLV: frames, CD: track relative frames
++    data = 0;
++    if (mcd.cdd.isDiscLoaded() && (currentDriveState >= 5)) {
++      if (mcd.cdd.isDiscLaserdisc()) {
++        if (mcd.cdd.isLaserdiscClv()) {
++          auto frameNumber = zeroBasedFrameIndexFromABA(mcd.cdd.getCurrentSectorAsABA()) + 1;
++          data = BCD::encode(frameNumber % 30);
++        } else {
++          data = 0x00;
++        }
++      } else {
++        mcd.cdd.getCurrentTrackRelativeTimecode(minute, second, frame);
++        data = BCD::encode(frame);
++      }
++    }
++    break;
++  default:
++    // 0x1A-0x1F: stop point registers, only driven when a stop point is latched or reached
++    break;
++  }
++
++  outputRegs[regNum] = data;
++  return data;
++}
++
++auto LD::processInputRegisterWrite(int regNum, n8 data, n8 previousData, bool wasDeferredRegisterWrite) -> void {
++  switch (regNum) {
++  case 0x00:
++    // A transition of bit 0 triggers a seek (if enabled) and releases stop points
++    if (previousData.bit(0) != data.bit(0)) {
++      operationErrorFlag1 = false;
++      operationErrorFlag2 = false;
++      operationErrorFlag3 = false;
++
++      reachedStopPoint = false;
++
++      if (seekEnabled) {
++        if (liveSeekRegistersContainsLatchableTarget()) {
++          if (latchSeekTargetFromCurrentState()) {
++            performSeekWithLatchedState();
++          }
++        } else {
++          performSeekWithLatchedState();
++        }
++      }
++
++      // Re-trigger single frame skip/step modes
++      auto livePlaybackMode = inputRegs[0x03].bit(4, 7);
++      auto livePlaybackSpeed = inputRegs[0x03].bit(0, 2);
++      if ((livePlaybackMode == 0x01) && (currentPlaybackMode == 0x01) && (livePlaybackSpeed == 0x01) && (currentPlaybackSpeed == 0x01) && (video.frameSkipCounter == -1)) {
++        video.frameSkipBaseFrame = 0;
++        video.frameSkipCounter = 0;
++      } else if ((livePlaybackMode == 0x02) && (currentPlaybackMode == 0x02) && (livePlaybackSpeed == 0x01) && (currentPlaybackSpeed == 0x00)) {
++        currentPlaybackSpeed = 0x01;
++      }
++
++      if (currentDriveState == 0x05) {
++        if (currentPauseState) {
++          mcd.cdd.pause();
++        } else {
++          mcd.cdd.play();
++        }
++      }
++    }
++    break;
++  case 0x02: {
++    // Mechanical drive state (bits 0-3), pause (bit 4), seek enable (bit 5)
++    if (data.bit(0, 5) == previousData.bit(0, 5)) {
++      break;
++    }
++
++    seekEnabled = data.bit(5);
++
++    operationErrorFlag1 = false;
++    operationErrorFlag2 = false;
++    operationErrorFlag3 = false;
++
++    auto newDriveState = data.bit(0, 3);
++    auto pauseFlag = data.bit(4);
++    auto previousPauseFlag = previousData.bit(4);
++    if (pauseFlag != previousPauseFlag) {
++      if ((newDriveState == 0x0) || (newDriveState == 0x5) || (newDriveState == 0x7)) {
++        targetPauseState = pauseFlag;
++        currentPauseState = targetPauseState;
++      }
++    }
++
++    targetDriveState = newDriveState;
++
++    switch (targetDriveState) {
++    case 0x01: // Open tray
++      mcd.cdd.eject();
++      currentDriveState = 0x01;
++      resetSeekTargetToDefault();
++      break;
++    case 0x02: // Close tray
++      mcd.cdd.stop();
++      currentDriveState = 0x02;
++      resetSeekTargetToDefault();
++      break;
++    case 0x03: // Unload disc
++      mcd.cdd.stop();
++      currentDriveState = 0x03;
++      resetSeekTargetToDefault();
++      break;
++    case 0x04: // Load disc
++      if (!mcd.cdd.isDiscLoaded()) {
++        operationErrorFlag1 = true;
++        operationErrorFlag2 = true;
++        break;
++      }
++      if (currentDriveState <= 3) {
++        mcd.cdd.insert();
++        resetSeekTargetToDefault();
++        mcd.cdd.seekToTrack(1, true);
++        seekPerformedSinceLastFrameUpdate = true;
++        currentPauseState = true;
++      }
++      if (currentDriveState < 0x04) {
++        currentDriveState = 0x04;
++      } else {
++        operationErrorFlag1 = true;
++      }
++      break;
++    case 0x05: { // Load and play disc
++      if (!mcd.cdd.isDiscLoaded()) {
++        operationErrorFlag1 = true;
++        operationErrorFlag2 = true;
++        break;
++      }
++      if (seekEnabled) {
++        reachedStopPoint = false;
++      }
++      bool performedLoadOfDisc = false;
++      if (currentDriveState <= 3) {
++        mcd.cdd.insert();
++        resetSeekTargetToDefault();
++        mcd.cdd.seekToTrack(1, true);
++        seekPerformedSinceLastFrameUpdate = true;
++        currentPauseState = true;
++        performedLoadOfDisc = true;
++      }
++      currentPauseState = targetPauseState;
++      currentDriveState = 0x05;
++      if (seekEnabled && (performedLoadOfDisc || !wasDeferredRegisterWrite)) {
++        if (liveSeekRegistersContainsLatchableTarget()) {
++          if (latchSeekTargetFromCurrentState()) {
++            performSeekWithLatchedState();
++          }
++        } else {
++          performSeekWithLatchedState();
++        }
++      }
++      if (currentPauseState || reachedStopPoint) {
++        mcd.cdd.pause();
++      } else {
++        mcd.cdd.play();
++      }
++      break; }
++    case 0x00: // Toggle pause from running state
++    case 0x07:
++      if (!mcd.cdd.isDiscLoaded()) {
++        if (targetDriveState == 0x07) {
++          operationErrorFlag1 = true;
++          operationErrorFlag2 = true;
++        }
++        break;
++      }
++      if (currentDriveState == 0x05) {
++        if (targetPauseState || reachedStopPoint) {
++          mcd.cdd.pause();
++        } else {
++          mcd.cdd.play();
++        }
++      }
++      break;
++    default: // Invalid mode
++      operationErrorFlag1 = true;
++      if (!mcd.cdd.isDiscLoaded()) {
++        operationErrorFlag2 = true;
++      }
++      break;
++    }
++    break;}
++  case 0x03: {
++    // Playback mode (bits 4-7), direction (bit 3), speed (bits 0-2)
++    if (data == previousData) {
++      break;
++    }
++
++    operationErrorFlag1 = false;
++    operationErrorFlag2 = false;
++    operationErrorFlag3 = false;
++
++    // Note: as in ares, the speed/direction proxies write through to the stored register value.
++    auto newPlaybackMode = data.bit(4, 7);
++    if (newPlaybackMode >= 0x04) {
++      operationErrorFlag1 = true;
++    } else {
++      auto newPlaybackSpeed = data.bit(0, 2);
++      auto newPlaybackDirection = data.bit(3);
++      switch (newPlaybackMode) {
++      case 0:
++        newPlaybackSpeed = 0;
++        break;
++      case 1:
++        newPlaybackDirection = 0;
++        break;
++      case 2:
++        newPlaybackDirection = (newPlaybackSpeed == 0) ? 0 : (unsigned)newPlaybackDirection;
++        break;
++      case 3:
++        if (newPlaybackSpeed == 0x07) {
++          newPlaybackSpeed = 0x06;
++        }
++        break;
++      }
++      currentPlaybackMode = newPlaybackMode;
++      currentPlaybackSpeed = newPlaybackSpeed;
++      currentPlaybackDirection = newPlaybackDirection;
++
++      reachedStopPoint = false;
++
++      if (currentDriveState == 0x05) {
++        if (currentPauseState) {
++          mcd.cdd.pause();
++        } else {
++          mcd.cdd.play();
++        }
++      }
++    }
++    break;
++  }
++  case 0x05:
++    // Track info selection
++    selectedTrackInfo = (data < 0x99 ? BCD::decode(data) : (u8)data);
++    break;
++  case 0x06: {
++    // Seek mode (bits 0-1), time format (bit 2), repeat (bit 7). Mode 3 latches a stop point.
++    bool seekModeUpdated = false;
++    auto targetSeekMode = data.bit(0, 1);
++    if (((targetSeekMode == 1) || (targetSeekMode == 2)) && (currentSeekMode != targetSeekMode)) {
++      currentSeekMode = targetSeekMode;
++      seekModeUpdated = true;
++    }
++
++    auto targetSeekModeTimeFormat = data.bit(2);
++    if (((targetSeekMode == 1) || (targetSeekMode == 2)) && (currentSeekModeTimeFormat != targetSeekModeTimeFormat)) {
++      currentSeekModeTimeFormat = targetSeekModeTimeFormat;
++      seekModeUpdated = true;
++    }
++
++    if (targetSeekMode == 3) {
++      if (previousData.bit(0, 2) != data.bit(0, 2)) {
++        updateStopPointWithCurrentState();
++      }
++    } else if (seekModeUpdated && seekEnabled && (currentDriveState == 0x5) && (((currentSeekMode == 1) && (currentSeekModeTimeFormat == 1)) || (currentSeekMode == 2))) {
++      if (latchSeekTargetFromCurrentState()) {
++        performSeekWithLatchedState();
++      }
++    }
++    break;}
++  case 0x07:
++  case 0x08:
++  case 0x09:
++  case 0x0A:
++  case 0x0B: {
++    // Seek/stop point target: chapter, hours/frame H, minutes/frame M, seconds/frame L, frames
++    inputRegs[regNum] = data;
++    auto targetSeekMode = inputRegs[0x06].bit(0, 1);
++    if ((targetSeekMode == 3) && (previousData != data)) {
++      updateStopPointWithCurrentState();
++    }
++    if (!wasDeferredRegisterWrite && seekEnabled && (currentDriveState == 0x5) && (((currentSeekMode == 1) && (currentSeekModeTimeFormat == 1)) || (currentSeekMode == 2))) {
++      if (latchSeekTargetFromCurrentState()) {
++        performSeekWithLatchedState();
++      }
++    }
++    break;}
++  case 0x1E:
++    // Analog audio fade to mute
++    inputRegs[regNum] = data;
++    if (inputRegs[0x1E].bit(1) && inputRegs[0x1E].bit(3)) {
++      if (!inputRegs[0x1E].bit(2)) {
++        analogAudioFadeToMutedLeft = true;
++        analogAudioFadeToMutedRight = true;
++      } else if (!inputRegs[0x1E].bit(0)) {
++        analogAudioFadeToMutedLeft = true;
++      } else {
++        analogAudioFadeToMutedRight = true;
++      }
++    }
++    [[fallthrough]];
++  case 0x1F:
++    // Analog audio attenuation
++    if (inputRegs[0x1E].bit(1) && !inputRegs[0x1E].bit(3)) {
++      if (!inputRegs[0x1E].bit(2)) {
++        analogAudioAttenuationLeft = data;
++        analogAudioAttenuationRight = data;
++        analogAudioFadeToMutedLeft = false;
++        analogAudioFadeToMutedRight = false;
++      } else if (!inputRegs[0x1E].bit(0)) {
++        analogAudioAttenuationLeft = data;
++        analogAudioFadeToMutedLeft = false;
++      } else {
++        analogAudioAttenuationRight = data;
++        analogAudioFadeToMutedRight = false;
++      }
++    }
++    break;
++  default:
++    break;
++  }
++
++  inputRegs[regNum] = data;
++}
++
++auto LD::updateStopPointWithCurrentState() -> void {
++  if (inputRegs[0x07] == 0xFF) {
++    // Clear the stop point (0x1F really reads 0x01 here)
++    outputRegs[0x1A] = 0xFF;
++    outputRegs[0x1B] = 0xFF;
++    outputRegs[0x1C] = 0xFF;
++    outputRegs[0x1D] = 0xFF;
++    outputRegs[0x1E] = 0xFF;
++    outputRegs[0x1F] = 0x01;
++    mcd.cdd.stopPointEnabled = false;
++  } else {
++    stopPointRegs[(int)SeekPointReg::Chapter] = (inputRegs[0x07] == 0x00) ? (n8)0xFF : inputRegs[0x07];
++    stopPointRegs[(int)SeekPointReg::HoursOrFrameH] = (!mcd.cdd.isDiscLaserdisc() ? 0x00 : (inputRegs[0x08] & 0x0F));
++    stopPointRegs[(int)SeekPointReg::MinutesOrFrameM] = inputRegs[0x09];
++    stopPointRegs[(int)SeekPointReg::SecondsOrFrameL] = inputRegs[0x0A];
++    stopPointRegs[(int)SeekPointReg::Frames] = (mcd.cdd.isDiscLaserdisc() && !mcd.cdd.isLaserdiscClv()) ? (n8)0x00 : inputRegs[0x0B];
++    outputRegs[0x1A] = stopPointRegs[(int)SeekPointReg::Chapter];
++    outputRegs[0x1B] = stopPointRegs[(int)SeekPointReg::Frames];
++    outputRegs[0x1C] = stopPointRegs[(int)SeekPointReg::SecondsOrFrameL];
++    outputRegs[0x1D] = stopPointRegs[(int)SeekPointReg::MinutesOrFrameM];
++    outputRegs[0x1E] = stopPointRegs[(int)SeekPointReg::HoursOrFrameH];
++    outputRegs[0x1F] = 0x01;
++
++    s32 stopAba;
++    if (!mcd.cdd.isDiscLaserdisc()) {
++      // CDs set stop points using MM:SS:FF
++      stopAba = mcd.cdd.abaFromTime(0, BCD::decode(stopPointRegs[(int)SeekPointReg::MinutesOrFrameM]), BCD::decode(stopPointRegs[(int)SeekPointReg::SecondsOrFrameL]), BCD::decode(stopPointRegs[(int)SeekPointReg::Frames]));
++    } else if (!mcd.cdd.isLaserdiscClv()) {
++      // CAV LDs set stop points using frame numbers
++      s32 frameNumber = ((s32)BCD::decode(stopPointRegs[(int)SeekPointReg::HoursOrFrameH]) * 10000) + ((s32)BCD::decode(stopPointRegs[(int)SeekPointReg::MinutesOrFrameM]) * 100) + (s32)BCD::decode(stopPointRegs[(int)SeekPointReg::SecondsOrFrameL]);
++      stopAba = abaFromZeroBasedFrameIndex(frameNumber - 1);
++    } else {
++      // CLV LDs set stop points using HH:MM:SS:FF
++      u8 videoTimeHours = BCD::decode(stopPointRegs[(int)SeekPointReg::HoursOrFrameH]);
++      u8 videoTimeMinutes = BCD::decode(stopPointRegs[(int)SeekPointReg::MinutesOrFrameM]);
++      u8 videoTimeSeconds = BCD::decode(stopPointRegs[(int)SeekPointReg::SecondsOrFrameL]);
++      u8 videoTimeFrames = BCD::decode(stopPointRegs[(int)SeekPointReg::Frames]);
++      VideoTimeToRedbookTime(videoTimeHours, videoTimeMinutes, videoTimeSeconds, videoTimeFrames);
++      stopAba = mcd.cdd.abaFromTime(videoTimeHours, videoTimeMinutes, videoTimeSeconds, videoTimeFrames);
++    }
++
++    mcd.cdd.targetStopPoint = stopAba;
++    mcd.cdd.stopPointEnabled = true;
++    reachedStopPointPreviously = false;
++
++    // Re-latching while stopped at a stop point immediately triggers it again (Ghost Rush character creation)
++    if (reachedStopPoint) {
++      handleStopPointReached(mcd.cdd.getCurrentSectorAsABA());
++    }
++  }
++}
++
++auto LD::resetSeekTargetToDefault() -> void {
++  currentSeekMode = 0x1;
++  currentSeekModeTimeFormat = 0x1;
++  for (auto& data : seekPointRegs) data = 0x00;
++  activeSeekMode = (u8)SeekMode::SeekToRedbookRelativeTime;
++}
++
++auto LD::liveSeekRegistersContainsLatchableTarget() const -> bool {
++  auto targetSeekMode = inputRegs[0x06].bit(0, 1);
++  return (targetSeekMode != 3) && (targetSeekMode != 0);
++}
++
++auto LD::latchSeekTargetFromCurrentState() -> bool {
++  if (!liveSeekRegistersContainsLatchableTarget()) {
++    return false;
++  }
++
++  currentSeekMode = inputRegs[0x06].bit(0, 1);
++  currentSeekModeTimeFormat = inputRegs[0x06].bit(2);
++
++  // Error flags are retained while stopped at a stop point
++  if (!reachedStopPoint) {
++    operationErrorFlag1 = false;
++    operationErrorFlag2 = false;
++    operationErrorFlag3 = false;
++  }
++
++  if (!mcd.cdd.isDiscLoaded() || (currentDriveState <= 0x04) || (targetDriveState != 0x05)) {
++    operationErrorFlag1 = true;
++    operationErrorFlag2 = false;
++    operationErrorFlag3 = true;
++    return false;
++  }
++
++  // Seek to track relative time
++  if (currentSeekMode == 1) {
++    auto targetTrack = inputRegs[0x07];
++    auto targetTrackAsInt = (mcd.cdd.isDiscLaserdisc() && (targetTrack == 0x00)) ? (n8)mcd.cdd.getFirstTrack() : (n8)BCD::decode(targetTrack);
++    if ((targetTrack > 0x99) || (targetTrackAsInt < mcd.cdd.getFirstTrack()) || (targetTrackAsInt > mcd.cdd.getLastTrack())) {
++      operationErrorFlag1 = true;
++      operationErrorFlag2 = false;
++      operationErrorFlag3 = true;
++      reachedStopPoint = false;
++      return false;
++    }
++    bool allowSeekToTime = !mcd.cdd.isDiscLaserdisc() || (!currentSeekModeTimeFormat && mcd.cdd.isLaserdiscDigitalAudioPresent());
++    seekPointRegs[(int)SeekPointReg::Chapter] = targetTrack;
++    seekPointRegs[(int)SeekPointReg::HoursOrFrameH] = 0x00;
++    seekPointRegs[(int)SeekPointReg::MinutesOrFrameM] = (allowSeekToTime ? inputRegs[0x09] : (n8)0x00);
++    seekPointRegs[(int)SeekPointReg::SecondsOrFrameL] = (allowSeekToTime ? inputRegs[0x0A] : (n8)0x00);
++    seekPointRegs[(int)SeekPointReg::Frames] = (allowSeekToTime ? inputRegs[0x0B] : (n8)0x00);
++    activeSeekMode = (u8)SeekMode::SeekToRedbookRelativeTime;
++  }
++
++  // Seek to absolute time: redbook timecode, video frame number or video timecode
++  if (currentSeekMode == 2) {
++    bool seekToRedbookTimecode = !mcd.cdd.isDiscLaserdisc() || (!currentSeekModeTimeFormat && mcd.cdd.isDiscLaserdisc());
++    bool seekToVideoFrame = mcd.cdd.isDiscLaserdisc() && currentSeekModeTimeFormat && !mcd.cdd.isLaserdiscClv();
++    bool seekToVideoTime = mcd.cdd.isDiscLaserdisc() && ((!mcd.cdd.isLaserdiscClv() && !mcd.cdd.isLaserdiscDigitalAudioPresent()) || (mcd.cdd.isLaserdiscClv() && mcd.cdd.isLaserdiscDigitalAudioPresent()));
++    if (seekToRedbookTimecode) {
++      seekPointRegs[(int)SeekPointReg::Chapter] = 0x00;
++      seekPointRegs[(int)SeekPointReg::HoursOrFrameH] = 0x00;
++      seekPointRegs[(int)SeekPointReg::MinutesOrFrameM] = inputRegs[0x09];
++      seekPointRegs[(int)SeekPointReg::SecondsOrFrameL] = inputRegs[0x0A];
++      seekPointRegs[(int)SeekPointReg::Frames] = inputRegs[0x0B];
++      activeSeekMode = (u8)SeekMode::SeekToRedbookTime;
++    } else if (seekToVideoFrame) {
++      seekPointRegs[(int)SeekPointReg::Chapter] = 0x00;
++      seekPointRegs[(int)SeekPointReg::HoursOrFrameH] = inputRegs[0x08];
++      seekPointRegs[(int)SeekPointReg::MinutesOrFrameM] = inputRegs[0x09];
++      seekPointRegs[(int)SeekPointReg::SecondsOrFrameL] = inputRegs[0x0A];
++      seekPointRegs[(int)SeekPointReg::Frames] = 0x00;
++      activeSeekMode = (u8)SeekMode::SeekToVideoFrame;
++    } else if (seekToVideoTime) {
++      seekPointRegs[(int)SeekPointReg::Chapter] = 0x00;
++      seekPointRegs[(int)SeekPointReg::HoursOrFrameH] = inputRegs[0x08] & 0x0F;
++      seekPointRegs[(int)SeekPointReg::MinutesOrFrameM] = inputRegs[0x09];
++      seekPointRegs[(int)SeekPointReg::SecondsOrFrameL] = inputRegs[0x0A];
++      seekPointRegs[(int)SeekPointReg::Frames] = inputRegs[0x0B];
++      activeSeekMode = (u8)SeekMode::SeekToVideoTime;
++    }
++  }
++  return true;
++}
++
++auto LD::performSeekWithLatchedState() -> void {
++  // A seek clears the latched frameskip base frame
++  video.frameSkipBaseFrame = 0;
++  video.frameSkipCounter = 0;
++
++  bool startPaused = targetPauseState && !reachedStopPoint;
++  switch ((SeekMode)activeSeekMode) {
++  case SeekMode::SeekToRedbookTime:
++    mcd.cdd.seekToTime(0, BCD::decode(seekPointRegs[(int)SeekPointReg::MinutesOrFrameM]), BCD::decode(seekPointRegs[(int)SeekPointReg::SecondsOrFrameL]), BCD::decode(seekPointRegs[(int)SeekPointReg::Frames]), startPaused);
++    seekPerformedSinceLastFrameUpdate = true;
++    break;
++  case SeekMode::SeekToRedbookRelativeTime:
++    mcd.cdd.seekToRelativeTime(BCD::decode(seekPointRegs[(int)SeekPointReg::Chapter]), BCD::decode(seekPointRegs[(int)SeekPointReg::MinutesOrFrameM]), BCD::decode(seekPointRegs[(int)SeekPointReg::SecondsOrFrameL]), BCD::decode(seekPointRegs[(int)SeekPointReg::Frames]), startPaused);
++    seekPerformedSinceLastFrameUpdate = true;
++    break;
++  case SeekMode::SeekToVideoFrame: {
++    s32 frameNumber = ((s32)BCD::decode(seekPointRegs[(int)SeekPointReg::HoursOrFrameH]) * 10000) + ((s32)BCD::decode(seekPointRegs[(int)SeekPointReg::MinutesOrFrameM]) * 100) + (s32)BCD::decode(seekPointRegs[(int)SeekPointReg::SecondsOrFrameL]);
++    auto aba = abaFromZeroBasedFrameIndex((frameNumber > 1 ? frameNumber : 1) - 1);
++    mcd.cdd.seekToSector(CD::ABAtoLBA(aba), startPaused);
++    seekPerformedSinceLastFrameUpdate = true;
++    break;}
++  case SeekMode::SeekToVideoTime: {
++    u8 videoTimeHours = BCD::decode(seekPointRegs[(int)SeekPointReg::HoursOrFrameH]);
++    u8 videoTimeMinutes = BCD::decode(seekPointRegs[(int)SeekPointReg::MinutesOrFrameM]);
++    u8 videoTimeSeconds = BCD::decode(seekPointRegs[(int)SeekPointReg::SecondsOrFrameL]);
++    u8 videoTimeFrames = BCD::decode(seekPointRegs[(int)SeekPointReg::Frames]);
++    VideoTimeToRedbookTime(videoTimeHours, videoTimeMinutes, videoTimeSeconds, videoTimeFrames);
++    mcd.cdd.seekToTime(videoTimeHours, videoTimeMinutes, videoTimeSeconds, videoTimeFrames, startPaused);
++    seekPerformedSinceLastFrameUpdate = true;
++    break; }
++  }
++}
++
++// Video frame index from a sector address, assuming the digital track starts exactly at video frame 0
++auto LD::zeroBasedFrameIndexFromABA(s32 aba, bool processLeadIn) -> s32 {
++  if (!processLeadIn && (aba < 0)) {
++    return 0;
++  }
++  auto frameIndex = (s32)std::round(((double)aba / 75.0) * videoFramesPerSecond);
++  frameIndex = (processLeadIn && (aba < 0)) ? (-frameIndex) - 1 : frameIndex;
++  return frameIndex;
++}
++
++auto LD::abaFromZeroBasedFrameIndex(s32 frameIndex) -> s32 {
++  return (s32)std::round(((double)frameIndex / videoFramesPerSecond) * 75.0);
++}
++
++auto LD::VideoTimeToRedbookTime(u8& hours, u8& minutes, u8& seconds, u8& frames) -> void {
++  auto videoTimeTotalFrames = ((((((s32)hours * 60) + (s32)minutes) * 60) + (s32)seconds) * 30) + (s32)frames;
++  auto redbookTimeTotalFrames = (s32)std::round(((double)videoTimeTotalFrames / videoFramesPerSecond) * 75.0);
++  frames = redbookTimeTotalFrames % 75;
++  redbookTimeTotalFrames /= 75;
++  seconds = redbookTimeTotalFrames % 60;
++  redbookTimeTotalFrames /= 60;
++  minutes = redbookTimeTotalFrames % 60;
++  redbookTimeTotalFrames /= 60;
++  hours = redbookTimeTotalFrames;
++}
++
++auto LD::handleStopPointReached(s32 aba) -> void {
++  // Stop points are ignored in still-frame stepping mode
++  if ((currentPlaybackMode == 2) && (currentPlaybackSpeed <= 1)) {
++    return;
++  }
++
++  if (inputRegs[0x06].bit(7)) {
++    // Repeat mode
++    reachedStopPoint = false;
++    mcd.cdd.setStatus(CDD::Status::Playing);
++    performSeekWithLatchedState();
++  } else {
++    // Stop mode
++    outputRegs[0x1A] = 0xFF;
++    outputRegs[0x1B] = 0xFF;
++    outputRegs[0x1C] = 0xFF;
++    outputRegs[0x1D] = 0xFF;
++    outputRegs[0x1E] = 0xFF;
++    outputRegs[0x1F] = 0x00;
++    reachedStopPointPreviously = true;
++    operationErrorFlag1 = false;
++    operationErrorFlag2 = true;
++    operationErrorFlag3 = true;
++    reachedStopPoint = true;
++    mcd.cdd.setStatus(CDD::Status::Paused);
++    mcd.cdd.stopPointEnabled = false;
++  }
++}
++
++auto LD::updateCurrentVideoFrameNumber(s32 aba) -> void {
++  // The first frame after a seek is always shown before frameskip mode latches its base frame
++  bool justCompletedSeekFirstFrame = seekPerformedSinceLastFrameUpdate;
++  seekPerformedSinceLastFrameUpdate = false;
++
++  auto newVideoFrameIndex = zeroBasedFrameIndexFromABA(aba, true);
++  bool newVideoFrameLeadIn = (aba < 0);
++  bool newVideoFrameLeadOut = (newVideoFrameIndex >= video.activeVideoFrameCount);
++  if (newVideoFrameLeadOut) {
++    newVideoFrameIndex = newVideoFrameIndex - video.activeVideoFrameCount;
++  }
++
++  if (newVideoFrameLeadIn) {
++    newVideoFrameIndex = (newVideoFrameIndex >= video.leadInFrameCount) ? (video.leadInFrameCount > 0 ? video.leadInFrameCount - 1 : 0) : newVideoFrameIndex;
++  } else if (newVideoFrameLeadOut) {
++    newVideoFrameIndex = (newVideoFrameIndex >= video.leadOutFrameCount) ? (video.leadOutFrameCount > 0 ? video.leadOutFrameCount - 1 : 0) : newVideoFrameIndex;
++  }
++
++  // Note: the assignment to currentDriveState is kept as in ares.
++  bool playerIsLoopingOnSingleFrame = (currentDriveState = 0x05) && !currentPauseState && (currentPlaybackMode == 0x2) && (currentPlaybackSpeed == 0x0);
++  bool newFrameIsSameAsLastFrame = (newVideoFrameIndex == video.currentVideoFrameIndex) && (newVideoFrameLeadIn == video.currentVideoFrameLeadIn) && (newVideoFrameLeadOut == video.currentVideoFrameLeadOut);
++  if (!playerIsLoopingOnSingleFrame && newFrameIsSameAsLastFrame) {
++    return;
++  }
++
++  // Frameskip mode
++  if (!justCompletedSeekFirstFrame && (currentPlaybackMode == 0x01)) {
++    static const s32 frameSkipCounts[8] = { 1, -1, 2, 4, 8, 16, 30, 90 };
++    s32 newFrameSkipCounter = frameSkipCounts[currentPlaybackSpeed];
++    if (currentPlaybackSpeed == 0x01) {
++      // Single frame only: the hardware inverts the direction bit once the frame is latched
++      currentPlaybackDirection = !currentPlaybackDirection;
++    }
++
++    if ((video.frameSkipBaseFrame == 0) || (video.frameSkipCounter != newFrameSkipCounter)) {
++      video.frameSkipBaseFrame = newVideoFrameIndex;
++      video.frameSkipCounter = newFrameSkipCounter;
++    } else {
++      int frameDeltaFromBase = std::abs((int)newVideoFrameIndex - (int)video.frameSkipBaseFrame);
++      if ((frameDeltaFromBase % video.frameSkipCounter) != 0) {
++        return;
++      }
++    }
++  } else if ((currentPlaybackMode == 0x02) && (currentPlaybackSpeed == 0x01)) {
++    // A single frame step has been processed
++    currentPlaybackSpeed = 0;
++  } else {
++    video.frameSkipBaseFrame = 0;
++    video.frameSkipCounter = 0;
++  }
++
++  // Image hold (reg 0x0C bit 5) keeps the latched frame, video disable (bit 2) prevents latching a new one
++  if ((inputRegs[0x0C].bit(5) && video.digitalMemoryFrameLatched) || inputRegs[0x0C].bit(2)) {
++    if (inputRegs[0x0C].bit(2) && !inputRegs[0x0C].bit(5)) {
++      video.digitalMemoryFrameLatched = false;
++    }
++    return;
++  }
++
++  // Field selection for the digital memory buffer
++  int buildIndex = video.drawIndex ^ 0x01;
++  auto analogMixingMode = inputRegs[0x01].bit(7, 6);
++  bool newFieldSelectionEnabledState = (analogMixingMode >= 2) && (inputRegs[0x0C].bit(1) || inputRegs[0x0C].bit(3));
++  bool newFieldSelectionEvenField = (newFieldSelectionEnabledState ? inputRegs[0x0C].bit(0) : false);
++  bool fieldSelectionChanged = false;
++  if ((newFieldSelectionEnabledState != video.currentVideoFrameFieldSelectionEnabled[buildIndex]) || (newFieldSelectionEvenField != video.currentVideoFrameFieldSelectionEvenField[buildIndex])) {
++    fieldSelectionChanged = true;
++    video.currentVideoFrameFieldSelectionEnabled[buildIndex] = newFieldSelectionEnabledState;
++    video.currentVideoFrameFieldSelectionEvenField[buildIndex] = newFieldSelectionEvenField;
++  }
++
++  video.digitalMemoryFrameLatched = true;
++
++  if (!fieldSelectionChanged && newFrameIsSameAsLastFrame) {
++    return;
++  }
++
++  video.currentVideoFrameIndex = newVideoFrameIndex;
++  video.currentVideoFrameLeadIn = newVideoFrameLeadIn;
++  video.currentVideoFrameLeadOut = newVideoFrameLeadOut;
++
++  loadCurrentVideoFrameIntoBuffer();
++
++  // Picture stop codes (VBI lines 16/17 and 279/280) on CAV discs
++  if (!video.isCLV && !inputRegs[0x0C].bit(7) && ((currentPlaybackMode != 2) || (currentPlaybackSpeed > 1))) {
++    auto biphaseCodeEvenField = decodeBiphaseCodeFromScanline(16-1);
++    if (biphaseCodeEvenField == 0) {
++      biphaseCodeEvenField = decodeBiphaseCodeFromScanline(17-1);
++    }
++    auto biphaseCodeOddField = decodeBiphaseCodeFromScanline(279-1);
++    if (biphaseCodeOddField == 0) {
++      biphaseCodeOddField = decodeBiphaseCodeFromScanline(280-1);
++    }
++    if ((biphaseCodeEvenField == 0x82CFFF) || (biphaseCodeOddField == 0x82CFFF)) {
++      reachedStopPointPreviously = true;
++      operationErrorFlag1 = false;
++      operationErrorFlag2 = false;
++      operationErrorFlag3 = true;
++      reachedStopPoint = true;
++      mcd.cdd.setStatus(CDD::Status::Paused);
++      mcd.cdd.stopPointEnabled = false;
++    }
++  }
++}
++
++auto LD::power(bool reset, bool gateArrayReset) -> void {
++  // ares also sets cdd.hostClockEnable here; the GPGX drive is always clocked.
++
++  // A gate array reset only initializes basic drive state and seek registers, leaving analog mixing state alone.
++  for (size_t i = 0; i < 0x0C; ++i) inputRegs[i] = 0x0;
++  if (!gateArrayReset) {
++    for (size_t i = 0x0C; i < inputRegisterCount; ++i) inputRegs[i] = 0x0;
++  }
++  for (auto& data : inputFrozenRegs) data = 0x0;
++  for (auto& data : outputRegs) data = 0x0;
++  for (auto& data : outputFrozenRegs) data = 0x0;
++  for (auto& data : outputRegsWrittenCooldownTimer) data = 0x0;
++  areInputRegsFrozen = false;
++  areOutputRegsFrozen = false;
++  operationErrorFlag1 = false;
++  operationErrorFlag2 = false;
++  operationErrorFlag3 = false;
++  seekEnabled = false;
++  currentSeekMode = 0x0;
++  currentSeekModeTimeFormat = 0x0;
++  currentSeekModeRepeat = false;
++  for (auto& data : stopPointRegs) data = 0x0;
++  reachedStopPoint = false;
++  reachedStopPointPreviously = false;
++  activeSeekMode = 0x0;
++  currentPlaybackMode = 0x0;
++  currentPlaybackSpeed = 0x0;
++  currentPlaybackDirection = 0;
++  for (auto& data : seekPointRegs) data = 0x0;
++  targetPauseState = false;
++  currentPauseState = false;
++  seekPerformedSinceLastFrameUpdate = false;
++  driveStateChangeDelayCounter = 0x0;
++  selectedTrackInfo = 0x0;
++
++  currentDriveState = 0x02; // Drive door closed
++  targetDriveState = currentDriveState;
++  if (!gateArrayReset) {
++    inputRegs[0x1A] = 0xFF;
++    inputRegs[0x1B] = 0xFF;
++    inputRegs[0x1C] = 0xFF;
++    inputRegs[0x1D] = 0xFF;
++
++    video.currentVideoFrameIndex = -99999999;
++    video.drawIndex = 0;
++    video.currentVideoFrameBlanked = false;
++    video.digitalMemoryFrameLatched = false;
++  }
++}
++
++}
++
++extern "C" {
++
++void megald_power(int gateArrayReset) {
++  mcd.ld.power(true, gateArrayReset);
++}
++
++void megald_cdd_reset(void) {
++  mcd.cdd.stopPointEnabled = false;
++  mcd.cdd.targetStopPoint = 0;
++  mcd.cdd.sectorRepeatCount = 0;
++}
++
++unsigned int megald_read(unsigned int address) {
++  return mcd.ld.read(address);
++}
++
++void megald_write(unsigned int address, unsigned int data) {
++  mcd.ld.write(address, data);
++}
++
++// Sector advance per 75Hz drive clock for the current LD playback mode (ares MCD::CDD::advance)
++int megald_sector_step(void) {
++  LD& ld = mcd.ld;
++  s32& repeat = mcd.cdd.sectorRepeatCount;
++  s32 offset = 1;
++  switch (ld.currentPlaybackMode) {
++  case 0x00: // Normal playback
++  case 0x01: // Frame skipping, only affects the video update rate
++    repeat = 0;
++    break;
++  case 0x02: { // Frame stepping: speed 0 holds, 1 steps once, 2-7 show each frame 2x/4x/8x/16x/30x/90x
++    static const s32 repeatCounts[8] = { 0, 0, 2, 4, 8, 16, 30, 90 };
++    if (ld.currentPlaybackSpeed <= 0x01) {
++      offset = ld.currentPlaybackSpeed;
++      repeat = 0;
++    } else {
++      offset = (++repeat >= repeatCounts[ld.currentPlaybackSpeed]) ? 1 : 0;
++    }
++    offset = ld.currentPlaybackDirection ? -offset : offset;
++    repeat = ((ld.currentPlaybackSpeed >= 0x02) && (offset != 0)) ? 0 : repeat;
++    break; }
++  case 0x03: { // Fast forward (speeds 6-7, search mode, not implemented)
++    static const s32 scanOffsets[8] = { 1, 2, 3, 8, 14, 20, 1, 1 };
++    offset = scanOffsets[ld.currentPlaybackSpeed];
++    offset = ld.currentPlaybackDirection ? -offset : offset;
++    repeat = 0;
++    break; }
++  }
++  return offset;
++}
++
++// Called after the drive advanced to a new sector while playing
++void megald_sector_update(int aba) {
++  mcd.ld.updateCurrentVideoFrameNumber(aba);
++  if (mcd.cdd.stopPointEnabled && (aba == mcd.cdd.targetStopPoint)) {
++    mcd.ld.handleStopPointReached(aba);
++  }
++}
++
++}
+diff --git a/core/cd_hw/megald.h b/core/cd_hw/megald.h
+new file mode 100644
+index 0000000..1a5bf17
+--- /dev/null
++++ b/core/cd_hw/megald.h
+@@ -0,0 +1,42 @@
++/***************************************************************************************
++ *  Genesis Plus
++ *  Pioneer LaserActive Mega LD (PAC-S) PD6103A register block
++ *
++ *  Ported from ares (MCD::LD), see megald.cpp for license.
++ *
++ ****************************************************************************************/
++#ifndef _HW_MEGALD_
++#define _HW_MEGALD_
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* PD6103A register block (megald.cpp) */
++extern void megald_power(int gateArrayReset);
++extern void megald_cdd_reset(void);
++extern unsigned int megald_read(unsigned int address);
++extern void megald_write(unsigned int address, unsigned int data);
++extern int megald_sector_step(void);
++extern void megald_sector_update(int aba);
++
++/* CD drive helpers used by the PD6103A (cdd.c) */
++extern int cdd_ld_loaded(void);
++extern int cdd_ld_status(void);
++extern void cdd_ld_set_status(int status);
++extern void cdd_ld_insert(void);
++extern void cdd_ld_eject(void);
++extern void cdd_ld_stop(void);
++extern void cdd_ld_seek(int lba, int paused);
++extern int cdd_ld_lba(void);
++extern int cdd_ld_track(void);
++extern int cdd_ld_last_track(void);
++extern int cdd_ld_track_lba(int track);
++extern int cdd_ld_track_audio(int track);
++extern int cdd_ld_leadout_lba(void);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/core/cd_hw/scd.c b/core/cd_hw/scd.c
+index 4ced13f..2ae3ac9 100644
+--- a/core/cd_hw/scd.c
++++ b/core/cd_hw/scd.c
+@@ -428,6 +428,46 @@ static void bram_write_word(unsigned int address, unsigned int data)
+   scd.bram[(address >> 1) & 0x1fff] = data & 0xff;
+ }
+ 
++/*--------------------------------------------------------------------------*/
++/* Mega LD PD6103A registers (odd bytes only)                               */
++/*--------------------------------------------------------------------------*/
++
++static unsigned int megald_read_byte(unsigned int address)
++{
++  return (address & 1) ? megald_read(address) : s68k_read_bus_8(address);
++}
++
++static unsigned int megald_read_word(unsigned int address)
++{
++  /* upper byte reads as zero (as in ares) */
++  return megald_read(address | 1);
++}
++
++static void megald_write_byte(unsigned int address, unsigned int data)
++{
++  if (address & 1)
++  {
++    megald_write(address, data);
++  }
++}
++
++static void megald_write_word(unsigned int address, unsigned int data)
++{
++  megald_write(address | 1, data & 0xff);
++}
++
++/* MAIN-CPU forced gate array reset sequence ($FF00 -> $A12002, then $03, $02, $00 -> $A12001) */
++void scd_megald_reset_check(unsigned int data)
++{
++  if ((scd.type == CD_TYPE_MEGALD) && !(data & 0x03) && !(scd.regs[0x00].byte.l & 0x01) &&
++      (scd.regs[0x02>>1].byte.h == 0xff) && !(scd.regs[0x02>>1].byte.l & 0xc0))
++  {
++    /* reset CDD and PD6103A register block (required to boot Mega-CD discs from the LaserActive BIOS) */
++    cdd_reset();
++    megald_power(1);
++  }
++}
++
+ /*--------------------------------------------------------------------------*/
+ /* SUB-CPU polling detection and MAIN-CPU synchronization                   */
+ /*--------------------------------------------------------------------------*/
+@@ -1774,6 +1814,16 @@ void scd_init(void)
+     }
+   }
+ 
++  /* $FD0000-$FDFFFF: Mega LD PD6103A register block */
++  if (scd.type == CD_TYPE_MEGALD)
++  {
++    s68k.memory_map[0xfd].base    = NULL;
++    s68k.memory_map[0xfd].read8   = megald_read_byte;
++    s68k.memory_map[0xfd].read16  = megald_read_word;
++    s68k.memory_map[0xfd].write8  = megald_write_byte;
++    s68k.memory_map[0xfd].write16 = megald_write_word;
++  }
++
+   /* Initialize CD hardware */
+   cdc_init();
+   gfx_init();
+@@ -1902,6 +1952,12 @@ void scd_reset(int hard)
+   cdc_reset();
+   gfx_reset();
+   pcm_reset();
++
++  /* Reset Mega LD PD6103A register block on power on */
++  if (hard && (scd.type == CD_TYPE_MEGALD))
++  {
++    megald_power(0);
++  }
+ }
+ 
+ void scd_update(unsigned int cycles)
+diff --git a/core/cd_hw/scd.h b/core/cd_hw/scd.h
+index 5aedd5e..b454f2e 100644
+--- a/core/cd_hw/scd.h
++++ b/core/cd_hw/scd.h
+@@ -43,6 +43,7 @@
+ #include "gfx.h"
+ #include "pcm.h"
+ #include "cd_cart.h"
++#include "megald.h"
+ 
+ #ifdef USE_DYNAMIC_ALLOC
+ #define scd ext->cd_hw
+@@ -55,6 +56,7 @@
+ #define CD_TYPE_WONDERMEGA    0x01
+ #define CD_TYPE_WONDERMEGA_M2 0x02
+ #define CD_TYPE_CDX           0x03
++#define CD_TYPE_MEGALD        0x04
+ 
+ /* CD hardware Master Clock (50 MHz) */
+ #define SCD_CLOCK 50000000
+@@ -98,5 +100,6 @@ extern int scd_context_load(uint8 *state, char *version);
+ extern int scd_context_save(uint8 *state);
+ extern int scd_68k_irq_ack(int level);
+ extern void prg_ram_dma_w(unsigned int length);
++extern void scd_megald_reset_check(unsigned int data);
+ 
+ #endif
+diff --git a/core/loadrom.c b/core/loadrom.c
+index c649091..3b102e2 100644
+--- a/core/loadrom.c
++++ b/core/loadrom.c
+@@ -435,6 +435,11 @@ int load_bios(int system)
+             /* CDX / Multi-Mega CD hardware */
+             scd.type = CD_TYPE_CDX;
+           }
++          else if (!memcmp(&scd.bootrom[0x120], "MEGA-LD BOOT ROM", 16))
++          {
++            /* LaserActive Mega LD (PAC-S) hardware */
++            scd.type = CD_TYPE_MEGALD;
++          }
+           else
+           {
+             /* default CD hardware */
+diff --git a/core/mem68k.c b/core/mem68k.c
+index b27a7eb..01f2ed7 100644
+--- a/core/mem68k.c
++++ b/core/mem68k.c
+@@ -711,6 +711,8 @@ void ctrl_io_write_byte(unsigned int address, unsigned int data)
+           {
+             unsigned int halted = s68k.stopped;
+ 
++            scd_megald_reset_check(data);
++
+             /* RESET bit */
+             if (data & 0x01)
+             {
+@@ -1040,6 +1042,8 @@ void ctrl_io_write_word(unsigned int address, unsigned int data)
+           {
+             unsigned int halted = s68k.stopped;
+ 
++            scd_megald_reset_check(data & 0xff);
++
+             /* RESET bit */
+             if (data & 0x01)
+             {
+diff --git a/libretro/Makefile.common b/libretro/Makefile.common
+index 96e308b..2a59d4b 100644
+--- a/libretro/Makefile.common
++++ b/libretro/Makefile.common
+@@ -58,6 +58,7 @@ ifeq ($(HAVE_CHD), 1)
+ endif
+ 
+ SOURCES_C += $(foreach dir,$(GENPLUS_SRC_DIR),$(wildcard $(dir)/*.c))
++SOURCES_CXX += $(CORE_DIR)/core/cd_hw/megald.cpp
+ 
+ ifneq ($(STATIC_LINKING), 1)
+ SOURCES_C += \

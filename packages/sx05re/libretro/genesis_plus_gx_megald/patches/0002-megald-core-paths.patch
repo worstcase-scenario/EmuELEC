@@ -1,0 +1,41 @@
+diff --git a/libretro/libretro.c b/libretro/libretro.c
+index 91efcf2..f8a9956 100644
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -1382,9 +1382,9 @@ static void check_variables(bool first_run)
+     {
+       if (!var.value || !strcmp(var.value, "per bios"))
+       {
+-        fill_pathname_join(CD_BRAM_EU, save_dir, "scd_E.brm", sizeof(CD_BRAM_EU));
+-        fill_pathname_join(CD_BRAM_US, save_dir, "scd_U.brm", sizeof(CD_BRAM_US));
+-        fill_pathname_join(CD_BRAM_JP, save_dir, "scd_J.brm", sizeof(CD_BRAM_JP));
++        fill_pathname_join(CD_BRAM_EU, save_dir, "megald_E.brm", sizeof(CD_BRAM_EU));
++        fill_pathname_join(CD_BRAM_US, save_dir, "megald_U.brm", sizeof(CD_BRAM_US));
++        fill_pathname_join(CD_BRAM_JP, save_dir, "megald_J.brm", sizeof(CD_BRAM_JP));
+       }
+       else
+       {
+@@ -1576,8 +1576,8 @@ static void check_variables(bool first_run)
+       config.region_detect = 2;
+     else if (var.value && !strcmp(var.value, "ntsc-j"))
+       config.region_detect = 3;
+-    else
+-      config.region_detect = 0;
++    else /* Mega LD games are region free: follow the available PAC BIOS */
++      config.region_detect = path_is_valid(CD_BIOS_US) ? 1 : 3;
+ 
+     if (orig_value != config.region_detect)
+     {
+@@ -3514,9 +3514,9 @@ bool retro_load_game(const struct retro_game_info *info)
+    fill_pathname_join(MS_BIOS_EU, dir, "bios_E.sms",    sizeof(MS_BIOS_EU));
+    fill_pathname_join(MS_BIOS_US, dir, "bios_U.sms",    sizeof(MS_BIOS_US));
+    fill_pathname_join(MS_BIOS_JP, dir, "bios_J.sms",    sizeof(MS_BIOS_JP));
+-   fill_pathname_join(CD_BIOS_EU, dir, "bios_CD_E.bin", sizeof(CD_BIOS_EU));
+-   fill_pathname_join(CD_BIOS_US, dir, "bios_CD_U.bin", sizeof(CD_BIOS_US));
+-   fill_pathname_join(CD_BIOS_JP, dir, "bios_CD_J.bin", sizeof(CD_BIOS_JP));
++   fill_pathname_join(CD_BIOS_EU, dir, "laseractive/pac-s10.bin", sizeof(CD_BIOS_EU));
++   fill_pathname_join(CD_BIOS_US, dir, "laseractive/pac-s10.bin", sizeof(CD_BIOS_US));
++   fill_pathname_join(CD_BIOS_JP, dir, "laseractive/pac-s1.bin", sizeof(CD_BIOS_JP));
+  
+    check_variables(true);
+ 

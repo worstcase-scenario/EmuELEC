@@ -1,0 +1,204 @@
+diff --git a/core/cd_hw/megald.cpp b/core/cd_hw/megald.cpp
+index 3cad965..e372dfa 100644
+--- a/core/cd_hw/megald.cpp
++++ b/core/cd_hw/megald.cpp
+@@ -138,7 +138,8 @@ struct CDD {
+   }
+   s32 lbaFromTime(u8 hour, u8 minute, u8 second, u8 frame) { return CD::ABAtoLBA(abaFromTime(hour, minute, second, frame)); }
+   bool isTrackAudio(n7 track) { return cdd_ld_track_audio(track); }
+-  bool isDiscLoaded() { return cdd_ld_loaded(); }
++  bool trayOpen = false;
++  bool isDiscLoaded() { return cdd_ld_loaded() && !trayOpen; }
+   bool isDiscLaserdisc() { return isDiscLoaded(); }  // Mega LD mode: the loaded disc is treated as a laserdisc
+   bool isLaserdiscClv();
+   bool isLaserdiscDigitalAudioPresent();
+@@ -1584,6 +1585,8 @@ struct MMI {
+   std::vector<File> files;
+   std::string cueDirectory;
+   std::string cueSheet;
++  std::vector<std::string> mediaNames;  // media of the last opened archive
++  size_t medium = 0;                    // medium (disc side) to open
+   int fd = -1;
+   void* maps[2] = {};
+   size_t mapLengths[2] = {};
+@@ -1688,7 +1691,9 @@ struct MMI {
+     Json root = Json::parse(p);
+     auto& media = root["media"].a;
+     if (media.empty()) return false;
+-    auto& medium = media[0];
++    mediaNames.clear();
++    for (auto& entry : media) mediaNames.push_back(entry["name"].s);
++    auto& medium = media[std::min(this->medium, media.size() - 1)];
+ 
+     auto& ld = mcd.ld;
+     auto& format = medium["format"].s;
+@@ -1910,6 +1915,26 @@ void megald_audio(short* buffer, int samples, int playing) {
+   }
+ }
+ 
++// Disc sides: media of the archive, selection of the medium opened by megald_mmi_open, drive tray
++int megald_mmi_media(void) {
++  return (int)mmi.mediaNames.size();
++}
++
++const char* megald_mmi_media_name(int index) {
++  return ((index >= 0) && ((size_t)index < mmi.mediaNames.size())) ? mmi.mediaNames[index].c_str() : nullptr;
++}
++
++void megald_mmi_select(int index) {
++  mmi.medium = index;
++}
++
++// Tray opened (disc removed) or closed (disc present, drive stopped) from outside, as ares MCD::disconnect/connect
++void megald_tray(int open) {
++  mcd.cdd.trayOpen = open;
++  mcd.ld.currentDriveState = open ? 0x01 : 0x02;
++  mcd.ld.targetDriveState = mcd.ld.currentDriveState;
++}
++
+ const char* megald_mmi_open(const char* filename) {
+   mmi.close();
+   if (!mmi.open(filename)) {
+diff --git a/core/cd_hw/megald.h b/core/cd_hw/megald.h
+index eeadce0..90d6b82 100644
+--- a/core/cd_hw/megald.h
++++ b/core/cd_hw/megald.h
+@@ -27,6 +27,12 @@ extern const char *megald_mmi_open(const char *filename);
+ extern int megald_mmi_file(const char *name, int64_t *offset, int64_t *size);
+ extern void megald_mmi_close(void);
+ 
++/* Disc sides (media) of the last opened MMI archive, medium selection for the next open, drive tray */
++extern int megald_mmi_media(void);
++extern const char *megald_mmi_media_name(int index);
++extern void megald_mmi_select(int index);
++extern void megald_tray(int open);
++
+ /* Analog video mixing into RGB565 output lines */
+ extern void megald_frame_start(void);
+ /* Analog audio mixing into 44.1kHz stereo CD audio samples (in place) */
+diff --git a/libretro/libretro.c b/libretro/libretro.c
+index 225d306..0ec4ae2 100644
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -2758,6 +2758,7 @@ static void set_memory_maps(void)
+ static int disk_index;
+ static int disk_count;
+ static char *disk_info[MAX_DISKS];
++static bool disk_mmi; /* images are the media (disc sides) of one Mega LD MMI archive */
+ 
+ static bool disk_set_eject_state(bool ejected)
+ {
+@@ -2774,6 +2775,10 @@ static bool disk_set_eject_state(bool ejected)
+     cdd.status = cdd.loaded ? CD_TOC : NO_DISC;
+   }
+ 
++  /* Mega LD drive tray */
++  if (scd.type == CD_TYPE_MEGALD)
++    megald_tray(ejected);
++
+   return true;
+ }
+ 
+@@ -2809,6 +2814,9 @@ static bool disk_set_image_index(unsigned int index)
+   if (disk_info[index] == NULL)
+     return false;
+ 
++  if (disk_mmi)
++    megald_mmi_select(index);
++
+   cdd_load(disk_info[index], header);
+ 
+   if (!cdd.loaded)
+@@ -2877,6 +2885,25 @@ static bool disk_add_image_index(void)
+   return true;
+ }
+ 
++static bool disk_get_image_path(unsigned index, char *path, size_t len)
++{
++  if ((index >= disk_count) || (disk_info[index] == NULL))
++    return false;
++
++  strlcpy(path, disk_info[index], len);
++  return true;
++}
++
++static bool disk_get_image_label(unsigned index, char *label, size_t len)
++{
++  if ((index >= disk_count) || (disk_info[index] == NULL))
++    return false;
++
++  /* Mega LD media name (e.g. "Disc 1 Side 2"), otherwise the file name */
++  strlcpy(label, (disk_mmi && megald_mmi_media_name(index)) ? megald_mmi_media_name(index) : path_basename(disk_info[index]), len);
++  return true;
++}
++
+ static struct retro_disk_control_callback disk_ctrl =
+ {
+   disk_set_eject_state,
+@@ -2888,6 +2915,20 @@ static struct retro_disk_control_callback disk_ctrl =
+   disk_add_image_index
+ };
+ 
++static struct retro_disk_control_ext_callback disk_ctrl_ext =
++{
++  disk_set_eject_state,
++  disk_get_eject_state,
++  disk_get_image_index,
++  disk_set_image_index,
++  disk_get_num_images,
++  disk_replace_image_index,
++  disk_add_image_index,
++  NULL,
++  disk_get_image_path,
++  disk_get_image_label
++};
++
+ /************************************
+  * libretro implementation
+  ************************************/
+@@ -3520,6 +3561,10 @@ bool retro_load_game(const struct retro_game_info *info)
+  
+    check_variables(true);
+ 
++   /* Mega LD MMI: first medium, tray closed */
++   megald_mmi_select(0);
++   megald_tray(0);
++
+    log_cb(RETRO_LOG_DEBUG, "Game Genie ROM should be located at: \"%s\".\n", GG_ROM);
+    log_cb(RETRO_LOG_DEBUG, "Action Replay (Pro) ROM should be located at: \"%s\".\n", AR_ROM);
+    log_cb(RETRO_LOG_DEBUG, "Sonic & Knuckles (2 MB) ROM should be located at: \"%s\".\n", SK_ROM);
+@@ -3625,11 +3670,13 @@ bool retro_load_game(const struct retro_game_info *info)
+       if (load_rom(content_path) <= 0)
+          goto error;
+ 
+-      /* automatically add loaded CD to disk interface */
++      /* automatically add loaded CD to disk interface (Mega LD MMI: one image per medium) */
+       if ((system_hw == SYSTEM_MCD) && cdd.loaded)
+       {
+-         disk_count = 1;
+-         disk_info[0] = strdup(content_path);
++         disk_mmi = (megald_mmi_media() > 0);
++         disk_count = disk_mmi ? ((megald_mmi_media() < MAX_DISKS) ? megald_mmi_media() : MAX_DISKS) : 1;
++         for (i = 0; i < disk_count; i++)
++            disk_info[i] = strdup(content_path);
+       }
+    }
+ 
+@@ -3705,6 +3752,7 @@ void retro_unload_game(void)
+    int i;
+    disk_count = 0;
+    disk_index = 0;
++   disk_mmi = false;
+    for (i=0; i<MAX_DISKS; i++)
+    {
+       if (disk_info[i] != NULL)
+@@ -3830,7 +3878,8 @@ void retro_init(void)
+    check_system_specs();
+ 
+    environ_cb(RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS, &serialization_quirks);
+-   environ_cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE, &disk_ctrl);
++   if (!environ_cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_EXT_INTERFACE, &disk_ctrl_ext))
++      environ_cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE, &disk_ctrl);
+ 
+    frameskip_type             = 0;
+    frameskip_threshold        = 0;

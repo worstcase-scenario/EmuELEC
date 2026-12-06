@@ -1,0 +1,163 @@
+diff --git a/core/cd_hw/cdd.c b/core/cd_hw/cdd.c
+index 504c3c3..9beb4d6 100644
+--- a/core/cd_hw/cdd.c
++++ b/core/cd_hw/cdd.c
+@@ -1639,8 +1639,58 @@ void cdd_seek_audio(int index, int lba)
+   }
+ }
+ 
++/* Mega LD: digital audio track samples mixed with the analog audio (LD and data track regions) */
++static void cdd_ld_read_audio(unsigned int samples)
++{
++  int i, l, r, mul;
++  int prev_l = cdd.audio[0];
++  int prev_r = cdd.audio[1];
++  static int16 buffer[2 * 2048];
++  int16 *buf = buffer;
++  uint8 *ptr = (uint8 *)buffer;
++
++  /* digital audio track playing ? (CD-DA fader as in cdd_read_audio) */
++  if (samples > 2048) samples = 2048;
++  memset(buf, 0, samples * 4);
++  if (!scd.regs[0x36>>1].byte.h && cdd.toc.tracks[cdd.index].fd)
++  {
++    cdStreamRead(buffer, 1, samples * 4, cdd.toc.tracks[cdd.index].fd);
++    for (i=0; i<samples*2; i++, ptr+=2)
++    {
++      mul = (cdd.fader[0] & 0x7fc) ? (cdd.fader[0] & 0x7fc) : (cdd.fader[0] & 0x03);
++      buf[i] = ((int16)(ptr[0] | (ptr[1] << 8)) * mul) / 1024;
++      if ((i & 1) && (cdd.fader[0] != cdd.fader[1]))
++      {
++        cdd.fader[0] += (cdd.fader[0] < cdd.fader[1]) ? 1 : -1;
++      }
++    }
++  }
++
++  megald_audio(buf, samples, (cdd.status == CD_PLAY) && !cdd.latency);
++
++  for (i=0; i<samples; i++, buf+=2)
++  {
++    /* CD-DA output mixing volume (0-100%) */
++    l = (buf[0] * config.cdda_volume) / 100;
++    r = (buf[1] * config.cdda_volume) / 100;
++    blip_add_delta_fast(snd.blips[2], i, l-prev_l, r-prev_r);
++    prev_l = l;
++    prev_r = r;
++  }
++
++  cdd.audio[0] = prev_l;
++  cdd.audio[1] = prev_r;
++  blip_end_frame(snd.blips[2], samples);
++}
++
+ void cdd_read_audio(unsigned int samples)
+ {
++  if (scd.type == CD_TYPE_MEGALD)
++  {
++    cdd_ld_read_audio(samples);
++    return;
++  }
++
+   /* previous audio outputs */
+   int prev_l = cdd.audio[0];
+   int prev_r = cdd.audio[1];
+diff --git a/core/cd_hw/megald.cpp b/core/cd_hw/megald.cpp
+index 6129580..3cad965 100644
+--- a/core/cd_hw/megald.cpp
++++ b/core/cd_hw/megald.cpp
+@@ -18,7 +18,7 @@
+  *  ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+  *  OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+  *
+- *  Not ported yet: analog audio mixing, savestates.
++ *  Not ported yet: savestates.
+  *
+  ****************************************************************************************/
+ #include <algorithm>
+@@ -210,10 +210,11 @@ struct LD {
+     int tapsWidth = 0, tapsBorder = 0;
+   } video;
+ 
+-  // Analog audio stream (mapped archive member), not mixed yet
++  // Analog audio stream (mapped archive member), s16le stereo, and its playback position in sample frames
+   const u8* analogAudioData = nullptr;
+   uint64_t analogAudioSize = 0;
+   uint32_t analogAudioLeadingAudioSamples = 0;
++  int64_t analogAudioPosition = 0;
+ 
+   static constexpr double videoFramesPerSecond = 30.0 / 1.001;
+   static const size_t inputRegisterCount = 0x20;
+@@ -1855,6 +1856,60 @@ void megald_sector_update(int aba) {
+   }
+ }
+ 
++// Mix analog audio into a block of 44.1kHz digital audio samples (interleaved L/R, in place), as in ares MCD::CDD::sample
++void megald_audio(short* buffer, int samples, int playing) {
++  LD& ld = mcd.ld;
++  unsigned analogMixingMode = ld.inputRegs[0x01].bit(7, 6);
++  unsigned audioMixingInputSelection = ld.inputRegs[0x0D].bit(7, 6);
++  bool digitalAudioMixingDisabled = (analogMixingMode > 0) && ((audioMixingInputSelection == 2) || ((analogMixingMode == 1) && ld.inputRegs[0x0D].bit(4)));
++  bool digitalAudioAttenuationDisabled = (analogMixingMode == 0) || (audioMixingInputSelection == 3);
++  bool analogAudioMixingDisabled = (analogMixingMode == 0) || ((analogMixingMode == 1) && !ld.inputRegs[0x0D].bit(4));
++
++  // Digital audio: on/off, fader (0-255 as 0-256), left/right exclusive
++  int digitalScale = digitalAudioMixingDisabled ? 0 : (digitalAudioAttenuationDisabled ? 256 : ld.inputRegs[0x0F] + (ld.inputRegs[0x0F] >> 7));
++  bool digitalBoth = (analogMixingMode != 0) && ld.inputRegs[0x0D].bit(0) && ld.inputRegs[0x0D].bit(1);
++  bool digitalLeft = !digitalBoth && ld.inputRegs[0x0D].bit(0);
++  bool digitalRight = !digitalBoth && !digitalLeft && ld.inputRegs[0x0D].bit(1);
++  if (digitalBoth) digitalScale >>= 1;
++
++  // Analog audio: on/off, mute, left/right exclusive, attenuation (0xFF is not silent), fade to mute
++  bool analogMuted = analogAudioMixingDisabled || ld.inputRegs[0x0E].bit(7) || (ld.inputRegs[0x0E].bit(0) && ld.inputRegs[0x0E].bit(1));
++  bool analogLeft = ld.inputRegs[0x0E].bit(0), analogRight = ld.inputRegs[0x0E].bit(1);
++  int analogScaleLeft = ld.analogAudioFadeToMutedLeft ? 0 : 0x100 - ld.analogAudioAttenuationLeft;
++  int analogScaleRight = ld.analogAudioFadeToMutedRight ? 0 : 0x100 - ld.analogAudioAttenuationRight;
++
++  // Audio is disabled in frame stepping mode
++  if (ld.currentPlaybackMode == 0x02) {
++    digitalScale = 0;
++    analogMuted = true;
++  }
++
++  // Follow the drive position, resynchronizing after seeks (sectors advance outside of audio rendering)
++  int64_t target = (int64_t)(cdd_ld_lba() + 150) * 588 + ld.analogAudioLeadingAudioSamples;
++  if (!playing || (std::abs(ld.analogAudioPosition - target) > 2 * 588)) ld.analogAudioPosition = target;
++  const u8* analog = (playing && !analogMuted && ld.analogAudioData) ? ld.analogAudioData : nullptr;
++  uint64_t analogFrames = ld.analogAudioSize / 4;
++
++  for (int i = 0; i < samples; i++, buffer += 2) {
++    int l = (buffer[0] * digitalScale) >> 8;
++    int r = (buffer[1] * digitalScale) >> 8;
++    if (digitalLeft) r = l;
++    if (digitalRight) l = r;
++    if (analog && ((uint64_t)ld.analogAudioPosition < analogFrames)) {
++      const u8* p = analog + ld.analogAudioPosition * 4;
++      int al = (int16_t)(p[0] | p[1] << 8);
++      int ar = (int16_t)(p[2] | p[3] << 8);
++      if (analogLeft) ar = al;
++      if (analogRight) al = ar;
++      l += (al * analogScaleLeft) >> 8;
++      r += (ar * analogScaleRight) >> 8;
++    }
++    buffer[0] = std::min(std::max(l, -32768), 32767);
++    buffer[1] = std::min(std::max(r, -32768), 32767);
++    if (playing) ld.analogAudioPosition++;
++  }
++}
++
+ const char* megald_mmi_open(const char* filename) {
+   mmi.close();
+   if (!mmi.open(filename)) {
+diff --git a/core/cd_hw/megald.h b/core/cd_hw/megald.h
+index b5b6e0c..eeadce0 100644
+--- a/core/cd_hw/megald.h
++++ b/core/cd_hw/megald.h
+@@ -29,6 +29,8 @@ extern void megald_mmi_close(void);
+ 
+ /* Analog video mixing into RGB565 output lines */
+ extern void megald_frame_start(void);
++/* Analog audio mixing into 44.1kHz stereo CD audio samples (in place) */
++extern void megald_audio(short *buffer, int samples, int playing);
+ extern int megald_remap_line(int line, const unsigned char *src, unsigned short *dst, int width, int border, const unsigned short *palette);
+ 
+ /* CD drive helpers used by the PD6103A (cdd.c) */

@@ -1,0 +1,1126 @@
+diff --git a/Makefile.libretro b/Makefile.libretro
+index 6d095aa..949a9a8 100644
+--- a/Makefile.libretro
++++ b/Makefile.libretro
+@@ -94,6 +94,7 @@ ifneq (,$(findstring unix,$(platform)))
+    ENDIANNESS_DEFINES := -DLSB_FIRST -DBYTE_ORDER=LITTLE_ENDIAN
+    PLATFORM_DEFINES := -DHAVE_ZLIB
+    MAX_ROM_SIZE = 33554432
++   LIBS += -lpthread
+ 
+    ifneq ($(findstring Linux,$(shell uname -s)),)
+      HAVE_CDROM = 1
+@@ -894,7 +895,7 @@ else
+ ifneq (,$(findstring uwp,$(PlatformSuffix)))
+ 	LD = $(CXX)
+ else
+-	LD = $(CC)
++	LD = $(CXX)
+ endif
+ endif
+ 
+diff --git a/core/cd_hw/cdd.c b/core/cd_hw/cdd.c
+index 37f4aae..504c3c3 100644
+--- a/core/cd_hw/cdd.c
++++ b/core/cd_hw/cdd.c
+@@ -281,7 +281,7 @@ int cdd_context_save(uint8 *state)
+     if (cdd.toc.tracks[cdd.index].fd)
+     {
+       /* PCM file offset */
+-      offset = cdStreamTell(cdd.toc.tracks[cdd.index].fd);
++      offset = cdStreamTell(cdd.toc.tracks[cdd.index].fd) - cdd.toc.tracks[cdd.index].base;
+     }
+   }
+ 
+@@ -388,7 +388,7 @@ int cdd_context_load(uint8 *state, char *version)
+       if (cdd.toc.tracks[index].fd)
+       {
+         /* PCM file offset */
+-        cdStreamSeek(cdd.toc.tracks[index].fd, offset, SEEK_SET);
++        cdStreamSeek(cdd.toc.tracks[index].fd, cdd.toc.tracks[index].base + offset, SEEK_SET);
+       }
+     }
+   }
+@@ -406,6 +406,113 @@ int cdd_context_load(uint8 *state, char *version)
+   return bufferptr;
+ }
+ 
++/* Mega LD MMI media archive: track files are archive members described by the cue sheet within the archive */
++static int cdd_load_mmi(char *filename, char *header)
++{
++  char line[128], name[128];
++  int mm, ss, bb, start = 0;
++  int64_t base = 0, size = 0;
++  cdStream *fd = NULL;
++  const char *cue = megald_mmi_open(filename);
++
++  if (!cue)
++  {
++    return -1;
++  }
++
++  while (*cue)
++  {
++    /* next line */
++    char *lptr = line;
++    int len = strcspn(cue, "\r\n");
++    snprintf(line, sizeof(line), "%.*s", len, cue);
++    cue += len;
++    cue += strspn(cue, "\r\n");
++    while ((*lptr == 0x20) || (*lptr == 0x09)) lptr++;
++
++    if (sscanf(lptr, "FILE \"%127[^\"]\"", name) == 1)
++    {
++      if (!megald_mmi_file(name, &base, &size)) break;
++
++      /* new file starts after the previous one (opened when its first track is found) */
++      start = cdd.toc.end;
++      fd = NULL;
++    }
++    else if (sscanf(lptr, "TRACK %d", &bb) == 1)
++    {
++      if (!cdd.toc.last)
++      {
++        /* DATA track type (first track only) */
++        if (strstr(lptr, "MODE1/2048"))
++        {
++          cdd.sectorSize = 2048;
++          cdd.toc.tracks[0].type = TYPE_MODE1;
++        }
++        else if (strstr(lptr, "MODE1/2352"))
++        {
++          cdd.sectorSize = 2352;
++          cdd.toc.tracks[0].type = TYPE_MODE1;
++        }
++        else if (strstr(lptr, "MODE2/2352"))
++        {
++          cdd.sectorSize = 2352;
++          cdd.toc.tracks[0].type = TYPE_MODE2;
++        }
++      }
++    }
++    else if (sscanf(lptr, "INDEX 00 %d:%d:%d", &mm, &ss, &bb) == 3)
++    {
++      /* previous track ends at the pause preceding the current track */
++      if (cdd.toc.last && !cdd.toc.tracks[cdd.toc.last - 1].end)
++      {
++        cdd.toc.tracks[cdd.toc.last - 1].end = start + bb + ss*75 + mm*60*75;
++      }
++    }
++    else if (sscanf(lptr, "INDEX 01 %d:%d:%d", &mm, &ss, &bb) == 3)
++    {
++      if (!fd && !(fd = cdStreamOpen(filename))) break;
++
++      cdd.toc.tracks[cdd.toc.last].fd = fd;
++      cdd.toc.tracks[cdd.toc.last].base = base;
++      cdd.toc.tracks[cdd.toc.last].offset = start * 2352;
++      cdd.toc.tracks[cdd.toc.last].start = start + bb + ss*75 + mm*60*75;
++      if (cdd.toc.last && !cdd.toc.tracks[cdd.toc.last - 1].end)
++      {
++        cdd.toc.tracks[cdd.toc.last - 1].end = cdd.toc.tracks[cdd.toc.last].start;
++      }
++
++      /* last track of the file ends with the file */
++      cdd.toc.end = start + size / ((cdd.toc.last || !cdd.sectorSize) ? 2352 : cdd.sectorSize);
++      if (++cdd.toc.last == 99) break;
++    }
++  }
++
++  /* last track ends with the disc */
++  if (cdd.toc.last && !cdd.toc.tracks[cdd.toc.last - 1].end)
++  {
++    cdd.toc.tracks[cdd.toc.last - 1].end = cdd.toc.end;
++  }
++
++  /* CD mounted (unmounted again if invalid) */
++  cdd.loaded = HW_ADDON_MEGACD;
++  if (!cdd.toc.last || (cdd.toc.end > (99*60*75)))
++  {
++    cdd_unload();
++    return -1;
++  }
++
++  /* read CD image header + security code (skip RAW sector 16-byte header) */
++  if (cdd.sectorSize)
++  {
++    cdStreamSeek(cdd.toc.tracks[0].fd, cdd.toc.tracks[0].base + ((cdd.sectorSize == 2352) ? 0x10 : 0), SEEK_SET);
++    cdStreamRead(header, 0x210, 1, cdd.toc.tracks[0].fd);
++  }
++
++  /* Lead-out */
++  cdd.toc.tracks[cdd.toc.last].start = cdd.toc.end;
++  return 1;
++}
++
+ int cdd_load(char *filename, char *header)
+ {
+   char fname[256+10];
+@@ -420,6 +527,12 @@ int cdd_load(char *filename, char *header)
+   /* first unmount any loaded disc */
+   cdd_unload();
+ 
++  /* Mega LD MMI media archive */
++  if ((strlen(filename) > 4) && (!memcmp(".mmi", &filename[strlen(filename) - 4], 4) || !memcmp(".MMI", &filename[strlen(filename) - 4], 4)))
++  {
++    return cdd_load_mmi(filename, header);
++  }
++
+   /* open file */
+   fd = cdStreamOpen(filename);
+   if (!fd)
+@@ -1397,6 +1510,9 @@ void cdd_unload(void)
+ 
+   /* no CD-ROM track */
+   cdd.sectorSize = 0;
++
++  /* close any Mega LD media archive */
++  megald_mmi_close();
+ }
+ 
+ void cdd_read_data(uint8 *dst, uint8 *subheader)
+@@ -1452,7 +1568,7 @@ void cdd_read_data(uint8 *dst, uint8 *subheader)
+     if (cdd.sectorSize == 2048)
+     {
+       /* read Mode 1 user data (2048 bytes) */
+-      cdStreamSeek(cdd.toc.tracks[0].fd, cdd.lba * 2048, SEEK_SET);
++      cdStreamSeek(cdd.toc.tracks[0].fd, cdd.toc.tracks[0].base + cdd.lba * 2048, SEEK_SET);
+       cdStreamRead(dst, 2048, 1, cdd.toc.tracks[0].fd);
+     }
+     else
+@@ -1461,13 +1577,13 @@ void cdd_read_data(uint8 *dst, uint8 *subheader)
+       if (!subheader)
+       {
+         /* skip block sync pattern (12 bytes) + block header (4 bytes) then read Mode 1 user data (2048 bytes) */
+-        cdStreamSeek(cdd.toc.tracks[0].fd, (cdd.lba * 2352) + 12 + 4, SEEK_SET);
++        cdStreamSeek(cdd.toc.tracks[0].fd, cdd.toc.tracks[0].base + (cdd.lba * 2352) + 12 + 4, SEEK_SET);
+         cdStreamRead(dst, 2048, 1, cdd.toc.tracks[0].fd);
+       }
+       else
+       {
+         /* skip block sync pattern (12 bytes) + block header (4 bytes) + Mode 2 sub-header (first 4 bytes) then read Mode 2 sub-header (last 4 bytes) */
+-        cdStreamSeek(cdd.toc.tracks[0].fd, (cdd.lba * 2352) + 12 + 4 + 4, SEEK_SET);
++        cdStreamSeek(cdd.toc.tracks[0].fd, cdd.toc.tracks[0].base + (cdd.lba * 2352) + 12 + 4 + 4, SEEK_SET);
+         cdStreamRead(subheader, 4, 1, cdd.toc.tracks[0].fd);
+ 
+         /* read Mode 2 user data (max 2328 bytes) */
+@@ -1519,7 +1635,7 @@ void cdd_seek_audio(int index, int lba)
+   if (cdd.toc.tracks[index].fd)
+   {
+     /* PCM AUDIO track */
+-    cdStreamSeek(cdd.toc.tracks[index].fd, (lba * 2352) - cdd.toc.tracks[index].offset, SEEK_SET);
++    cdStreamSeek(cdd.toc.tracks[index].fd, cdd.toc.tracks[index].base + (lba * 2352) - cdd.toc.tracks[index].offset, SEEK_SET);
+   }
+ }
+ 
+diff --git a/core/cd_hw/cdd.h b/core/cd_hw/cdd.h
+index 74d16cc..175bdd3 100644
+--- a/core/cd_hw/cdd.h
++++ b/core/cd_hw/cdd.h
+@@ -79,6 +79,7 @@ typedef struct
+   OggVorbis_File vf;
+ #endif
+   int offset;
++  int64_t base; /* track file data position in its container (Mega LD MMI archive member) */
+   int start;
+   int end;
+   int type;
+diff --git a/core/cd_hw/megald.cpp b/core/cd_hw/megald.cpp
+index 29f750a..6129580 100644
+--- a/core/cd_hw/megald.cpp
++++ b/core/cd_hw/megald.cpp
+@@ -18,15 +18,29 @@
+  *  ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+  *  OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+  *
+- *  Not ported yet: analog video (frame decoding, VBI biphase codes, scanline
+- *  mixing), analog audio mixing, MMI media loading, savestates.
++ *  Not ported yet: analog audio mixing, savestates.
+  *
+  ****************************************************************************************/
++#include <algorithm>
++#include <cctype>
+ #include <cmath>
+ #include <cstdlib>
+ #include <cstdint>
+ #include <cstddef>
++#include <cstring>
++#include <string>
++#include <vector>
++#include <thread>
++#include <mutex>
++#include <condition_variable>
++#ifndef _WIN32
++#include <fcntl.h>
++#include <unistd.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
++#endif
+ #include "megald.h"
++#include "qon.h"
+ 
+ namespace {
+ 
+@@ -145,9 +159,12 @@ struct LD {
+   auto VideoTimeToRedbookTime(u8& hours, u8& minutes, u8& seconds, u8& frames) -> void;
+   auto handleStopPointReached(s32 aba) -> void;
+   auto updateCurrentVideoFrameNumber(s32 aba) -> void;
+-  auto loadCurrentVideoFrameIntoBuffer() -> void {}           // stub: no analog video yet
+-  auto decodeBiphaseCodeFromScanline(int lineNo) -> unsigned { return 0; }  // stub: no VBI data yet
++  auto videoFrameData(bool leadIn, bool leadOut, s32 frameIndex) const -> const u8*;
++  auto loadCurrentVideoFrameIntoBuffer() -> void;
++  auto decodeBiphaseCodeFromScanline(int lineNo) -> unsigned;
+   auto power(bool reset, bool gateArrayReset) -> void;
++  auto frameStart() -> void;
++  auto remapLine(int line, const u8* vdp, uint16_t* out, int width, int border, const uint16_t* palette) -> bool;
+ 
+   enum class SeekPointReg { Chapter, HoursOrFrameH, MinutesOrFrameM, SecondsOrFrameL, Frames };
+   enum class SeekMode { SeekToRedbookTime, SeekToRedbookRelativeTime, SeekToVideoFrame, SeekToVideoTime };
+@@ -168,11 +185,36 @@ struct LD {
+     n1 currentVideoFrameLeadOut;
+     n1 currentVideoFrameFieldSelectionEnabled[2];
+     n1 currentVideoFrameFieldSelectionEvenField[2];
++    n1 currentVideoFrameOnEvenField;
+     n1 currentVideoFrameBlanked;
++    n1 currentVideoFrameInterlaced;
+     n1 digitalMemoryFrameLatched;
+     int drawIndex;
++
++    // QON analog video stream (mapped archive member), decoded RGB frames (build/draw)
++    const u8* file = nullptr;
++    uint64_t fileSize = 0;
++    qon_desc header;
++    std::vector<u8> frameBuffers[2];
++    bool frameValid[2];
++
++    // VBI biphase code sampling positions
++    size_t vbiDataSearchStartPos;
++    size_t vbiDataSearchEndPos;
++    double vbiDataBitCellLengthInPixels;
++    size_t vbiDataBitSampleOffsets[48];
++
++    // Source line resampling to the output line: 4 taps per output pixel, weights sum to 256
++    struct Tap { uint16_t x; uint16_t w[4]; };
++    std::vector<Tap> taps;
++    int tapsWidth = 0, tapsBorder = 0;
+   } video;
+ 
++  // Analog audio stream (mapped archive member), not mixed yet
++  const u8* analogAudioData = nullptr;
++  uint64_t analogAudioSize = 0;
++  uint32_t analogAudioLeadingAudioSamples = 0;
++
+   static constexpr double videoFramesPerSecond = 30.0 / 1.001;
+   static const size_t inputRegisterCount = 0x20;
+   static const size_t outputRegisterCount = 0x20;
+@@ -1204,6 +1246,226 @@ auto LD::updateCurrentVideoFrameNumber(s32 aba) -> void {
+   }
+ }
+ 
++// Background decoding of the next likely video frame
++struct Prefetch {
++  std::thread thread;
++  std::mutex lock;
++  std::condition_variable signal;
++  const u8* queued = nullptr;  // last requested frame
++  const u8* target = nullptr;  // request not taken by the worker yet
++  const u8* ready = nullptr;   // frame decoded into buffer
++  bool busy = false;
++  bool quit = false;
++  std::vector<u8> buffer;
++};
++Prefetch* prefetch = nullptr;
++
++auto decodeVideoFrame(const u8* frame, u8* pixels) -> bool {
++  auto& video = mcd.ld.video;
++  uint64_t size = qon_decode_frame_size(frame);
++  if ((uint64_t)(frame - video.file) + QON_FRAME_SIZE_SIZE + size > video.fileSize) return false;
++  return qoi2_decode_rgb(frame + QON_FRAME_SIZE_SIZE, size, video.header.width, video.header.height, pixels);
++}
++
++auto prefetchThread(Prefetch* p) -> void {
++  std::unique_lock<std::mutex> lock(p->lock);
++  while (true) {
++    p->signal.wait(lock, [p] { return p->quit || p->target; });
++    if (p->quit) break;
++    auto frame = p->target;
++    p->target = nullptr;
++    lock.unlock();
++    bool decoded = decodeVideoFrame(frame, p->buffer.data());
++    lock.lock();
++    p->ready = decoded ? frame : nullptr;
++    p->busy = false;
++    p->signal.notify_all();
++  }
++}
++
++// Compressed frame in the QON stream (index order: lead-in, active, lead-out frames)
++auto LD::videoFrameData(bool leadIn, bool leadOut, s32 frameIndex) const -> const u8* {
++  size_t count = leadIn ? video.leadInFrameCount : (leadOut ? video.leadOutFrameCount : video.activeVideoFrameCount);
++  if (!video.file || (frameIndex < 0) || ((size_t)frameIndex >= count)) return nullptr;
++  size_t entry = frameIndex + (leadIn ? 0 : video.leadInFrameCount + (leadOut ? video.activeVideoFrameCount : 0));
++  if (entry >= video.header.frame_count) return nullptr;
++  uint64_t offset = QON_BARE_HEADER_SIZE + (uint64_t)video.header.frame_count * QON_INDEX_SIZE_PER_ENTRY + qon_decode_index_entry(video.file + QON_BARE_HEADER_SIZE, entry);
++  return (offset + QON_FRAME_SIZE_SIZE <= video.fileSize) ? video.file + offset : nullptr;
++}
++
++auto LD::loadCurrentVideoFrameIntoBuffer() -> void {
++  auto frame = videoFrameData(video.currentVideoFrameLeadIn, video.currentVideoFrameLeadOut, video.currentVideoFrameIndex);
++  if (!frame || !prefetch) return;
++
++  // Decode the frame directly unless it is the one being prefetched, then wait for the worker to be idle
++  int buildIndex = video.drawIndex ^ 0x01;
++  auto& buildFrameBuffer = video.frameBuffers[buildIndex];
++  std::unique_lock<std::mutex> lock(prefetch->lock);
++  bool loadedDirectly = (prefetch->queued != frame);
++  if (loadedDirectly) {
++    lock.unlock();
++    video.frameValid[buildIndex] = decodeVideoFrame(frame, buildFrameBuffer.data());
++    lock.lock();
++  }
++  prefetch->signal.wait(lock, [] { return !prefetch->busy; });
++  if (!loadedDirectly) {
++    video.frameValid[buildIndex] = (prefetch->ready == frame);
++    if (video.frameValid[buildIndex]) buildFrameBuffer.swap(prefetch->buffer);
++  }
++
++  // Prefetch the likely next frame, taking fast forward speed and direction into account
++  s32 newVideoFrameIndex;
++  bool newVideoFrameLeadIn = false;
++  if (currentPlaybackMode != 0x03) {
++    newVideoFrameIndex = video.currentVideoFrameIndex + 1;
++  } else {
++    static const s32 scanOffsets[8] = { 1, 2, 3, 8, 14, 20, 1, 1 };
++    s32 sectorAdvanceOffset = currentPlaybackDirection ? -scanOffsets[currentPlaybackSpeed] : scanOffsets[currentPlaybackSpeed];
++    auto aba = mcd.cdd.getCurrentSectorAsABA() + sectorAdvanceOffset;
++    newVideoFrameIndex = zeroBasedFrameIndexFromABA(aba, true);
++    newVideoFrameLeadIn = (aba < 0);
++    if (newVideoFrameIndex == video.currentVideoFrameIndex) {
++      newVideoFrameIndex += (newVideoFrameIndex == 0 ? 0 : (currentPlaybackDirection ? -1 : 1));
++    }
++  }
++  bool newVideoFrameLeadOut = (newVideoFrameIndex >= (s32)video.activeVideoFrameCount);
++  if (newVideoFrameLeadOut) {
++    newVideoFrameIndex -= video.activeVideoFrameCount;
++  }
++  prefetch->queued = videoFrameData(newVideoFrameLeadIn, newVideoFrameLeadOut, newVideoFrameIndex);
++  prefetch->ready = nullptr;
++  if (prefetch->queued) {
++    prefetch->target = prefetch->queued;
++    prefetch->busy = true;
++    prefetch->signal.notify_all();
++  }
++}
++
++// VBI biphase code (IEC 60857): 24 bits, key bit located between 15% and 25% of the line
++auto LD::decodeBiphaseCodeFromScanline(int lineNo) -> unsigned {
++  int buildIndex = video.drawIndex ^ 0x01;
++  if (!video.frameValid[buildIndex] || ((unsigned)lineNo >= video.header.height)) return 0;
++  const u8* line = video.frameBuffers[buildIndex].data() + (size_t)video.header.width * lineNo * 3;
++  auto bright = [line](size_t x, u8 level) { return (line[x * 3] >= level) && (line[x * 3 + 1] >= level) && (line[x * 3 + 2] >= level); };
++
++  // The key bit is found as a quarter bit cell of bright pixels after its mid-cell transition
++  size_t searchCellLengthInPixels = (size_t)(video.vbiDataBitCellLengthInPixels / 4.0);
++  size_t startPixelNo = video.vbiDataSearchStartPos;
++  for (; startPixelNo < video.vbiDataSearchEndPos; ++startPixelNo) {
++    size_t i = 0;
++    while ((i < searchCellLengthInPixels) && bright(startPixelNo + i, 0x80)) ++i;
++    if (i == searchCellLengthInPixels) break;
++  }
++  if (startPixelNo >= video.vbiDataSearchEndPos) return 0;
++  startPixelNo -= (size_t)(video.vbiDataBitCellLengthInPixels / 2.0);
++
++  // Each bit cell must contain a transition, rising for 1, falling for 0
++  unsigned biphaseCode = 0;
++  for (size_t i = 0; i < 48; i += 2) {
++    bool leadingSampleValue = bright(startPixelNo + video.vbiDataBitSampleOffsets[i + 0], 0xC0);
++    bool trailingSampleValue = bright(startPixelNo + video.vbiDataBitSampleOffsets[i + 1], 0xC0);
++    if (leadingSampleValue == trailingSampleValue) return 0;
++    biphaseCode = (biphaseCode << 1) | trailingSampleValue;
++  }
++  return biphaseCode;
++}
++
++// Start of a VDP frame (ares LD::scanline at line 0, 30 lines before active display): advance the pending frame,
++// alternate fields in interlaced mode, latch blanking
++auto LD::frameStart() -> void {
++  video.currentVideoFrameInterlaced = !inputRegs[0x0C].bit(5) && !inputRegs[0x0C].bit(3) && !inputRegs[0x0C].bit(1);
++
++  int buildIndex = video.drawIndex ^ 0x01;
++  if (video.frameValid[buildIndex]) {
++    video.frameValid[video.drawIndex] = false;
++    video.currentVideoFrameFieldSelectionEnabled[video.drawIndex] = video.currentVideoFrameFieldSelectionEnabled[buildIndex];
++    video.currentVideoFrameFieldSelectionEvenField[video.drawIndex] = video.currentVideoFrameFieldSelectionEvenField[buildIndex];
++    video.drawIndex = buildIndex;
++    video.currentVideoFrameOnEvenField = false;
++  } else if (video.currentVideoFrameInterlaced) {
++    video.currentVideoFrameOnEvenField = !video.currentVideoFrameOnEvenField;
++  }
++
++  video.currentVideoFrameBlanked = inputRegs[0x0C].bit(2) || (currentPauseState && !inputRegs[0x0C].bit(5));
++}
++
++// Mix one RGB565 output line (VDP line buffer pixels incl. borders) with the analog video (ares LD::scanline).
++// Returns false when the VDP graphics pass through unaltered.
++auto LD::remapLine(int line, const u8* vdp, uint16_t* out, int width, int border, const uint16_t* palette) -> bool {
++  // Mixing mode 0: VDP graphics pass through, the fader has no effect
++  if (inputRegs[0x01].bit(7, 6) == 0) return false;
++
++  // VDP graphics fader (6 bits) for non-backdrop and backdrop pixels as weights 0-64
++  unsigned faderGraphics = ((inputRegs[0x1A] >> 2) * 64 + 31) / 63;
++  unsigned faderBackdrop = ((inputRegs[0x1B] >> 2) * 64 + 31) / 63;
++  if ((faderGraphics == 64) && (faderBackdrop == 64)) return false;
++
++  // Analog video source line: active line 0 is line 30 of the frame, the second field starts at line 263.
++  // Blanked video or no frame mixes as black.
++  const u8* source = nullptr;
++  if (!video.currentVideoFrameBlanked && video.frameValid[video.drawIndex]) {
++    bool useEvenField = video.currentVideoFrameFieldSelectionEnabled[video.drawIndex] ? (bool)video.currentVideoFrameFieldSelectionEvenField[video.drawIndex] : (bool)video.currentVideoFrameOnEvenField;
++    int sourceLine = std::max(line + 30, 0) + (useEvenField ? 263 : 0);
++    sourceLine = std::min(sourceLine, std::min(524, (int)video.header.height - 1));
++    source = video.frameBuffers[video.drawIndex].data() + (size_t)sourceLine * video.header.width * 3;
++
++    // Output pixel x of an H40 (H32) line covers 4 (5) dots from dot 120 (105) of the 1495-dot ares line, which
++    // spans the source line after its 118-pixel left border
++    if ((video.tapsWidth != width) || (video.tapsBorder != border)) {
++      static const int VideoFrameLeftBorderWidth = 118;
++      bool h40 = (width - 2 * border) > 256;
++      double dotsPerPixel = h40 ? 4 : 5;
++      double firstDot = h40 ? 120 : 105;
++      double ratio = (double)(video.header.width - VideoFrameLeftBorderWidth) / 1495.0;
++      video.taps.resize(width);
++      for (int i = 0; i < width; i++) {
++        double x0 = VideoFrameLeftBorderWidth + (firstDot + (i - border) * dotsPerPixel) * ratio;
++        double x1 = std::min(x0 + dotsPerPixel * ratio, (double)video.header.width);
++        x0 = std::max(x0, 0.0);
++        auto& tap = video.taps[i];
++        tap = {};
++        if (x1 <= x0) continue;
++        tap.x = (uint16_t)x0;
++        unsigned sum = 0, largest = 0;
++        for (int k = 0; k < 4; k++) {
++          double coverage = std::min(x1, (double)(tap.x + k + 1)) - std::max(x0, (double)(tap.x + k));
++          tap.w[k] = (coverage > 0) ? (uint16_t)(coverage / (x1 - x0) * 256.0 + 0.5) : 0;
++          sum += tap.w[k];
++          if (tap.w[k] > tap.w[largest]) largest = k;
++        }
++        tap.w[largest] += 256 - sum;
++      }
++      video.tapsWidth = width;
++      video.tapsBorder = border;
++    }
++  }
++
++  for (int i = 0; i < width; i++) {
++    unsigned pixel = vdp[i];
++    unsigned color = palette[pixel];
++    unsigned fader = (pixel & 0x0F) ? faderGraphics : faderBackdrop;
++    if (fader == 64) {
++      out[i] = color;
++      continue;
++    }
++    unsigned r = 0, g = 0, b = 0;
++    if (source) {
++      auto& tap = video.taps[i];
++      const u8* s = source + tap.x * 3;
++      r = (s[0] * tap.w[0] + s[3] * tap.w[1] + s[6] * tap.w[2] + s[ 9] * tap.w[3] + 128) >> 8;
++      g = (s[1] * tap.w[0] + s[4] * tap.w[1] + s[7] * tap.w[2] + s[10] * tap.w[3] + 128) >> 8;
++      b = (s[2] * tap.w[0] + s[5] * tap.w[1] + s[8] * tap.w[2] + s[11] * tap.w[3] + 128) >> 8;
++    }
++    if (fader) {
++      r = (((color >> 8 & 0xF8) | (color >> 13)) * fader + r * (64 - fader)) >> 6;
++      g = (((color >> 3 & 0xFC) | (color >> 9 & 0x03)) * fader + g * (64 - fader)) >> 6;
++      b = (((color << 3 & 0xF8) | (color >> 2 & 0x07)) * fader + b * (64 - fader)) >> 6;
++    }
++    out[i] = (r >> 3) << 11 | (g >> 2) << 5 | (b >> 3);
++  }
++  return true;
++}
++
+ auto LD::power(bool reset, bool gateArrayReset) -> void {
+   // ares also sets cdd.hostClockEnable here; the GPGX drive is always clocked.
+ 
+@@ -1249,11 +1511,289 @@ auto LD::power(bool reset, bool gateArrayReset) -> void {
+ 
+     video.currentVideoFrameIndex = -99999999;
+     video.drawIndex = 0;
++    video.frameValid[0] = video.frameValid[1] = false;
++    video.currentVideoFrameOnEvenField = false;
+     video.currentVideoFrameBlanked = false;
+     video.digitalMemoryFrameLatched = false;
+   }
+ }
+ 
++// Minimal JSON reader for MediaInfo.json
++struct Json {
++  std::string s;
++  double n = 0;
++  std::vector<std::pair<std::string, Json>> o;
++  std::vector<Json> a;
++
++  auto operator[](const char* key) const -> const Json& {
++    static const Json none;
++    for (auto& member : o) if (member.first == key) return member.second;
++    return none;
++  }
++
++  static auto skip(const char*& p) -> void { while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++; }
++  static auto string(const char*& p) -> std::string {
++    std::string result;
++    for (p++; *p && (*p != '"'); p++) {
++      if ((*p == '\\') && p[1]) p++;
++      result += *p;
++    }
++    if (*p) p++;
++    return result;
++  }
++  static auto parse(const char*& p) -> Json {
++    Json j;
++    skip(p);
++    if (*p == '{') {
++      for (p++, skip(p); *p && (*p != '}'); skip(p)) {
++        std::string key = string(p);
++        skip(p);
++        if (*p == ':') p++;
++        j.o.emplace_back(key, parse(p));
++        skip(p);
++        if (*p == ',') p++;
++      }
++      if (*p) p++;
++    } else if (*p == '[') {
++      for (p++, skip(p); *p && (*p != ']'); skip(p)) {
++        j.a.push_back(parse(p));
++        skip(p);
++        if (*p == ',') p++;
++      }
++      if (*p) p++;
++    } else if (*p == '"') {
++      j.s = string(p);
++    } else if (*p) {
++      // number, true, false, null
++      char* end;
++      j.n = strtod(p, &end);
++      for (p = (end != p) ? end : p + 1; isalpha((unsigned char)*p); p++);
++    }
++    return j;
++  }
++};
++
++// MMI media archive: ZIP (incl. ZIP64) with stored members, described by MediaInfo.json
++struct MMI {
++  struct File {
++    std::string name;
++    uint64_t offset;  // member data offset in the archive
++    uint64_t size;
++  };
++  std::vector<File> files;
++  std::string cueDirectory;
++  std::string cueSheet;
++  int fd = -1;
++  void* maps[2] = {};
++  size_t mapLengths[2] = {};
++
++  static auto le(const u8* p, int bytes) -> uint64_t {
++    uint64_t value = 0;
++    while (bytes--) value = (value << 8) | p[bytes];
++    return value;
++  }
++
++  auto find(const std::string& name) const -> const File* {
++    for (auto& file : files) {
++      if ((file.name.size() == name.size()) && std::equal(name.begin(), name.end(), file.name.begin(),
++          [](char x, char y) { return tolower((unsigned char)x) == tolower((unsigned char)y); })) return &file;
++    }
++    return nullptr;
++  }
++
++#ifndef _WIN32
++  auto readAt(uint64_t offset, void* data, size_t size) const -> bool {
++    return pread(fd, data, size, (off_t)offset) == (ssize_t)size;
++  }
++
++  auto read(const File& file) const -> std::string {
++    std::string text(file.size < (1 << 20) ? file.size : 0, 0);
++    return readAt(file.offset, &text[0], text.size()) ? text : std::string();
++  }
++
++  // Map an archive member read-only (the data stays on disk)
++  auto map(const File& file, int slot) -> const u8* {
++    uint64_t start = file.offset & ~(uint64_t)(sysconf(_SC_PAGESIZE) - 1);
++    size_t length = file.offset + file.size - start;
++    void* base = mmap(nullptr, length, PROT_READ, MAP_SHARED, fd, (off_t)start);
++    if (base == MAP_FAILED) return nullptr;
++    maps[slot] = base;
++    mapLengths[slot] = length;
++    return (const u8*)base + (file.offset - start);
++  }
++
++  auto open(const char* path) -> bool {
++    struct stat st;
++    fd = ::open(path, O_RDONLY);
++    if ((fd < 0) || fstat(fd, &st)) return false;
++    uint64_t archiveSize = st.st_size;
++
++    // End of central directory record (before a comment of up to 64KB), the ZIP64 locator directly precedes it
++    std::vector<u8> tail(std::min<uint64_t>(archiveSize, 20 + 22 + 0xFFFF));
++    if ((tail.size() < 22) || !readAt(archiveSize - tail.size(), tail.data(), tail.size())) return false;
++    size_t eocd = tail.size() - 22;
++    while (le(&tail[eocd], 4) != 0x06054b50) {
++      if (!eocd--) return false;
++    }
++    uint64_t directorySize = le(&tail[eocd + 12], 4);
++    uint64_t directoryOffset = le(&tail[eocd + 16], 4);
++    if ((eocd >= 20) && (le(&tail[eocd - 20], 4) == 0x07064b50)) {
++      u8 zip64[56];
++      if (!readAt(le(&tail[eocd - 12], 8), zip64, sizeof(zip64)) || (le(zip64, 4) != 0x06064b50)) return false;
++      directorySize = le(zip64 + 40, 8);
++      directoryOffset = le(zip64 + 48, 8);
++    }
++
++    // Central directory entries
++    if (directorySize > (16 << 20)) return false;
++    std::vector<u8> directory(directorySize);
++    if (!readAt(directoryOffset, directory.data(), directory.size())) return false;
++    for (size_t p = 0; (p + 46 <= directory.size()) && (le(&directory[p], 4) == 0x02014b50);) {
++      const u8* entry = &directory[p];
++      size_t nameLength = le(entry + 28, 2), extraLength = le(entry + 30, 2), commentLength = le(entry + 32, 2);
++      if (p + 46 + nameLength + extraLength > directory.size()) break;
++      uint64_t compressedSize = le(entry + 20, 4), size = le(entry + 24, 4), offset = le(entry + 42, 4);
++
++      // ZIP64 extended information: 64-bit values of the saturated fields, in this order
++      const u8* extraEnd = entry + 46 + nameLength + extraLength;
++      for (const u8* extra = entry + 46 + nameLength; extra + 4 <= extraEnd; extra += 4 + le(extra + 2, 2)) {
++        if (le(extra, 2) != 0x0001) continue;
++        const u8* value = extra + 4;
++        const u8* valueEnd = std::min(value + le(extra + 2, 2), extraEnd);
++        for (uint64_t* field : {&size, &compressedSize, &offset}) {
++          if ((*field == 0xFFFFFFFF) && (value + 8 <= valueEnd)) {
++            *field = le(value, 8);
++            value += 8;
++          }
++        }
++      }
++
++      // Stored members only, data follows the local header (whose extra field can differ from the central one)
++      u8 local[30];
++      if ((le(entry + 10, 2) == 0) && readAt(offset, local, sizeof(local)) && (le(local, 4) == 0x04034b50)) {
++        uint64_t dataOffset = offset + 30 + le(local + 26, 2) + le(local + 28, 2);
++        if (dataOffset + size <= archiveSize) {
++          files.push_back({std::string((const char*)entry + 46, nameLength), dataOffset, size});
++        }
++      }
++      p += 46 + nameLength + extraLength + commentLength;
++    }
++
++    // First medium of MediaInfo.json
++    auto info = find("MediaInfo.json");
++    if (!info) return false;
++    std::string text = read(*info);
++    const char* p = text.c_str();
++    Json root = Json::parse(p);
++    auto& media = root["media"].a;
++    if (media.empty()) return false;
++    auto& medium = media[0];
++
++    auto& ld = mcd.ld;
++    auto& format = medium["format"].s;
++    const File* cue = nullptr;
++    const File* audio = nullptr;
++    const File* video = nullptr;
++    for (auto& stream : medium["streams"].a) {
++      auto& type = stream["type"].s;
++      auto file = find(stream["file"].s);
++      if (type == "Redbook") cue = file;
++      if (type == "RawAudio") audio = file;
++      if (type == "RawVideo") {
++        video = file;
++        ld.video.leadInFrameCount = (size_t)stream["framesInLeadInRegion"].n;
++        ld.video.activeVideoFrameCount = (size_t)stream["framesInActiveRegion"].n;
++        ld.video.leadOutFrameCount = (size_t)stream["framesInLeadOutRegion"].n;
++        ld.video.isCLV = (format.size() >= 3) && !format.compare(format.size() - 3, 3, "CLV");
++        ld.video.sideNo = (int)medium["sideNo"].n;
++      }
++    }
++
++    // Digital track cue sheet
++    if (!cue) return false;
++    cueSheet = read(*cue);
++    cueDirectory = cue->name.substr(0, cue->name.rfind('/') + 1);
++    ld.video.hasDigitalAudio = true;
++
++    // Analog audio samples
++    if (audio && (ld.analogAudioData = map(*audio, 0))) {
++      ld.analogAudioSize = audio->size;
++      ld.analogAudioLeadingAudioSamples = (uint32_t)((double)ld.video.leadInFrameCount * (44100.0 / LD::videoFramesPerSecond));
++    }
++
++    // Analog video frames (intra-frame compression only)
++    const u8* data = video ? map(*video, 1) : nullptr;
++    qon_desc header;
++    if (data && qon_decode_header(data, video->size, &header) && !(header.flags & QON_FLAGS_USES_INTERFRAME_COMPRESSION) &&
++        (header.width > 118) && (QON_BARE_HEADER_SIZE + (uint64_t)header.frame_count * QON_INDEX_SIZE_PER_ENTRY <= video->size)) {
++      ld.video.file = data;
++      ld.video.fileSize = video->size;
++      ld.video.header = header;
++
++      // Frame buffers, padded for the last resampling taps of a line
++      size_t frameBytes = (size_t)header.width * header.height * 3 + 12;
++      ld.video.frameBuffers[0].assign(frameBytes, 0);
++      ld.video.frameBuffers[1].assign(frameBytes, 0);
++
++      // VBI biphase sampling: 2us bit cells, sampled a quarter cell either side of the cell centre
++      double microsecondsPerLine = 1000000.0 / (LD::videoFramesPerSecond * 525.0);
++      ld.video.vbiDataSearchStartPos = (size_t)((float)header.width * 0.15f);
++      ld.video.vbiDataSearchEndPos = (size_t)((float)header.width * 0.25f);
++      ld.video.vbiDataBitCellLengthInPixels = (double)header.width * (2.0 / microsecondsPerLine);
++      for (size_t i = 0; i < 48; i += 2) {
++        ld.video.vbiDataBitSampleOffsets[i + 0] = (size_t)(ld.video.vbiDataBitCellLengthInPixels * (i / 2) + ld.video.vbiDataBitCellLengthInPixels / 4.0);
++        ld.video.vbiDataBitSampleOffsets[i + 1] = (size_t)(ld.video.vbiDataBitCellLengthInPixels * (i / 2) + ld.video.vbiDataBitCellLengthInPixels * 3.0 / 4.0);
++      }
++
++      prefetch = new Prefetch;
++      prefetch->buffer.assign(frameBytes, 0);
++      prefetch->thread = std::thread(prefetchThread, prefetch);
++    }
++    return true;
++  }
++#else
++  auto open(const char* path) -> bool { return false; }
++#endif
++
++  auto close() -> void {
++    if (prefetch) {
++      {
++        std::lock_guard<std::mutex> lock(prefetch->lock);
++        prefetch->quit = true;
++      }
++      prefetch->signal.notify_all();
++      prefetch->thread.join();
++      delete prefetch;
++      prefetch = nullptr;
++    }
++#ifndef _WIN32
++    for (int i = 0; i < 2; i++) {
++      if (maps[i]) munmap(maps[i], mapLengths[i]);
++      maps[i] = nullptr;
++    }
++    if (fd >= 0) ::close(fd);
++#endif
++    fd = -1;
++    files.clear();
++
++    // Without media info the disc is a 30cm CAV side A with digital audio and no analog video frames
++    auto& ld = mcd.ld;
++    ld.video.isCLV = false;
++    ld.video.sideNo = 0;
++    ld.video.hasDigitalAudio = true;
++    ld.video.leadInFrameCount = ld.video.activeVideoFrameCount = ld.video.leadOutFrameCount = 0;
++    ld.video.file = nullptr;
++    ld.video.fileSize = 0;
++    ld.video.frameValid[0] = ld.video.frameValid[1] = false;
++    ld.video.frameBuffers[0] = std::vector<u8>();
++    ld.video.frameBuffers[1] = std::vector<u8>();
++    ld.video.tapsWidth = 0;
++    ld.analogAudioData = nullptr;
++    ld.analogAudioSize = 0;
++    ld.analogAudioLeadingAudioSamples = 0;
++  }
++} mmi;
++
+ }
+ 
+ extern "C" {
+@@ -1315,4 +1855,34 @@ void megald_sector_update(int aba) {
+   }
+ }
+ 
++const char* megald_mmi_open(const char* filename) {
++  mmi.close();
++  if (!mmi.open(filename)) {
++    mmi.close();
++    return nullptr;
++  }
++  return mmi.cueSheet.c_str();
++}
++
++// Archive member named by the cue sheet (relative to the cue sheet location)
++int megald_mmi_file(const char* name, int64_t* offset, int64_t* size) {
++  auto file = mmi.find(mmi.cueDirectory + name);
++  if (!file) return 0;
++  *offset = file->offset;
++  *size = file->size;
++  return 1;
++}
++
++void megald_mmi_close(void) {
++  mmi.close();
++}
++
++void megald_frame_start(void) {
++  mcd.ld.frameStart();
++}
++
++int megald_remap_line(int line, const unsigned char* src, unsigned short* dst, int width, int border, const unsigned short* palette) {
++  return mcd.ld.remapLine(line, src, dst, width, border, palette);
++}
++
+ }
+diff --git a/core/cd_hw/megald.h b/core/cd_hw/megald.h
+index 1a5bf17..b5b6e0c 100644
+--- a/core/cd_hw/megald.h
++++ b/core/cd_hw/megald.h
+@@ -8,6 +8,8 @@
+ #ifndef _HW_MEGALD_
+ #define _HW_MEGALD_
+ 
++#include <stdint.h>
++
+ #ifdef __cplusplus
+ extern "C" {
+ #endif
+@@ -20,6 +22,15 @@ extern void megald_write(unsigned int address, unsigned int data);
+ extern int megald_sector_step(void);
+ extern void megald_sector_update(int aba);
+ 
++/* MMI media archive: returns the digital track cue sheet, members are located relative to it */
++extern const char *megald_mmi_open(const char *filename);
++extern int megald_mmi_file(const char *name, int64_t *offset, int64_t *size);
++extern void megald_mmi_close(void);
++
++/* Analog video mixing into RGB565 output lines */
++extern void megald_frame_start(void);
++extern int megald_remap_line(int line, const unsigned char *src, unsigned short *dst, int width, int border, const unsigned short *palette);
++
+ /* CD drive helpers used by the PD6103A (cdd.c) */
+ extern int cdd_ld_loaded(void);
+ extern int cdd_ld_status(void);
+diff --git a/core/cd_hw/qon.h b/core/cd_hw/qon.h
+new file mode 100644
+index 0000000..5b36f32
+--- /dev/null
++++ b/core/cd_hw/qon.h
+@@ -0,0 +1,165 @@
++/*
++
++QON video container and QOI2 frame decoder (decode only), from ares thirdparty/qon
++
++Copyright (c) 2025, Roger Sanders
++Revised QOI format, achieving higher compression with equivalent performance.
++
++Based on the "Quite OK Image" format for fast, lossless image compression
++Copyright (c) 2021, Dominic Szablewski - https://phoboslab.org
++
++SPDX-License-Identifier: MIT
++
++*/
++
++#ifndef QON_H
++#define QON_H
++#include <stddef.h>
++#include <string.h>
++
++#define QON_FLAGS_USES_INTERFRAME_COMPRESSION 0x0001
++#define QON_BARE_HEADER_SIZE 24
++#define QON_INDEX_SIZE_PER_ENTRY 8
++#define QON_FRAME_SIZE_SIZE 4
++
++typedef struct {
++	unsigned int width;
++	unsigned int height;
++	unsigned char channels;
++	unsigned char colorspace;
++	unsigned short flags;
++	unsigned int frame_count;
++	unsigned int frame_duration_in_microseconds;
++} qon_desc;
++
++static unsigned long long qon_read_64(const unsigned char *b) {
++	unsigned long long v = 0;
++	for (int i = 7; i >= 0; i--) v = (v << 8) | b[i];
++	return v;
++}
++
++static unsigned int qon_read_32(const unsigned char *b) {
++	return (unsigned int)b[3] << 24 | (unsigned int)b[2] << 16 | (unsigned int)b[1] << 8 | b[0];
++}
++
++static int qon_decode_header(const unsigned char *bytes, size_t byte_count, qon_desc *desc) {
++	if (bytes == NULL || desc == NULL || (byte_count < QON_BARE_HEADER_SIZE)) {
++		return 0;
++	}
++	desc->width = qon_read_32(bytes + 4);
++	desc->height = qon_read_32(bytes + 8);
++	desc->channels = bytes[12];
++	desc->colorspace = bytes[13];
++	desc->flags = bytes[14] | (bytes[15] << 8);
++	desc->frame_count = qon_read_32(bytes + 16);
++	desc->frame_duration_in_microseconds = qon_read_32(bytes + 20);
++	return !(
++		desc->width == 0 || desc->height == 0 ||
++		desc->channels < 3 || desc->channels > 4 ||
++		desc->colorspace > 1 ||
++		desc->frame_count == 0 ||
++		memcmp(bytes, "qon1", 4) != 0
++	);
++}
++
++/* Frame offset (relative to the end of the index) of a frame index entry */
++static size_t qon_decode_index_entry(const unsigned char *index_base, size_t index) {
++	return qon_read_64(index_base + (index << 3)) & 0x0000FFFFFFFFFFFFull;
++}
++
++static size_t qon_decode_frame_size(const unsigned char *frame_base) {
++	return qon_read_32(frame_base);
++}
++
++/* QOI2 frame data decode into packed RGB (3 channels, no reference frame).
++   QOI2_OP_INDEX 00xxxxxx, DIFF 01xxxxxx, RGBA 01101010, LUMA 10xxxxxx,
++   RUN 110xxxxx, RUN_EX 111xxxxx, RGB_EX 111111xx */
++static int qoi2_decode_rgb(const unsigned char *bytes, size_t byte_count, unsigned int width, unsigned int height, unsigned char *pixels) {
++	union { struct { unsigned char r, g, b, a; } rgba; unsigned int v; } index[64] = {}, px;
++	size_t px_len = (size_t)width * height * 3, px_pos, p = 0;
++	int run = 0, rgb_run = 0;
++
++	px.rgba.r = 0;
++	px.rgba.g = 0;
++	px.rgba.b = 0;
++	px.rgba.a = 255;
++
++#define QOI2_COLOR_HASH(C) ((C.rgba.r*3 + C.rgba.g*5 + C.rgba.b*7 + C.rgba.a*11) & 63)
++	for (px_pos = 0; px_pos < px_len; px_pos += 3) {
++		if (run > 0) {
++			run--;
++			if (rgb_run) {
++				if (p + 2 >= byte_count) {
++					return 0;
++				}
++				px.rgba.r = bytes[p++];
++				px.rgba.g = bytes[p++];
++				px.rgba.b = bytes[p++];
++				index[QOI2_COLOR_HASH(px)] = px;
++			}
++		}
++		else {
++			unsigned char b1;
++			if (p >= byte_count) {
++				return 0;
++			}
++			b1 = bytes[p++];
++			rgb_run = 0;
++
++			if (b1 == 0x6a) {
++				if (p + 3 >= byte_count) {
++					return 0;
++				}
++				px.rgba.r = bytes[p++];
++				px.rgba.g = bytes[p++];
++				px.rgba.b = bytes[p++];
++				px.rgba.a = bytes[p++];
++			}
++			else if ((b1 & 0xfc) == 0xfc) {
++				if (p + 2 >= byte_count) {
++					return 0;
++				}
++				px.rgba.r = bytes[p++];
++				px.rgba.g = bytes[p++];
++				px.rgba.b = bytes[p++];
++				run = (b1 & 0x03);
++				rgb_run = 1;
++			}
++			else if ((b1 & 0xc0) == 0x00) {
++				px = index[b1];
++			}
++			else if ((b1 & 0xc0) == 0x40) {
++				px.rgba.r += ((b1 >> 4) & 0x03) - 2;
++				px.rgba.g += ((b1 >> 2) & 0x03) - 2;
++				px.rgba.b += ( b1       & 0x03) - 2;
++			}
++			else if ((b1 & 0xc0) == 0x80) {
++				if (p >= byte_count) {
++					return 0;
++				}
++				int b2 = bytes[p++];
++				int vg = (b1 & 0x3f) - 32;
++				px.rgba.r += vg - 8 + ((b2 >> 4) & 0x0f);
++				px.rgba.g += vg;
++				px.rgba.b += vg - 8 +  (b2       & 0x0f);
++			}
++			else if ((b1 & 0xe0) == 0xc0) {
++				run = (b1 & 0x1f);
++			}
++			else {
++				run = (((b1 & 0x1f) + 2) * 32) - 1;
++			}
++
++			index[QOI2_COLOR_HASH(px)] = px;
++		}
++
++		pixels[px_pos + 0] = px.rgba.r;
++		pixels[px_pos + 1] = px.rgba.g;
++		pixels[px_pos + 2] = px.rgba.b;
++	}
++#undef QOI2_COLOR_HASH
++
++	return 1;
++}
++
++#endif /* QON_H */
+diff --git a/core/system.c b/core/system.c
+index a0034af..a7fb81d 100644
+--- a/core/system.c
++++ b/core/system.c
+@@ -893,6 +893,12 @@ void system_frame_scd(int do_skip)
+       blank_line(line, -bitmap.viewport.x, bitmap.viewport.w + 2*bitmap.viewport.x);
+     }
+ 
++    /* Mega LD analog video frame start (30 lines before active display) */
++    if ((line == (lines_per_frame - 30)) && (scd.type == CD_TYPE_MEGALD))
++    {
++      megald_frame_start();
++    }
++
+     /* update 6-Buttons & Lightguns */
+     input_refresh();
+ 
+diff --git a/core/vdp_render.c b/core/vdp_render.c
+index 8f3aca8..968e207 100644
+--- a/core/vdp_render.c
++++ b/core/vdp_render.c
+@@ -4967,6 +4967,14 @@ void remap_line(int line)
+ #else
+     /* Convert VDP pixel data to output pixel format */
+     PIXEL_OUT_T *dst = ((PIXEL_OUT_T *)&bitmap.data[(line * bitmap.pitch)]);
++#ifdef USE_16BPP_RENDERING
++    /* Mega LD analog video mixing (VDP line number from output line) */
++    if ((system_hw == SYSTEM_MCD) && (scd.type == CD_TYPE_MEGALD) &&
++        megald_remap_line(((interlaced && config.render) ? (line >> 1) : line) - bitmap.viewport.y, src, dst, width, bitmap.viewport.x, pixel))
++    {
++      return;
++    }
++#endif
+     if (config.lcd)
+     {
+       do
+diff --git a/libretro/libretro.c b/libretro/libretro.c
+index f8a9956..225d306 100644
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -3121,7 +3121,7 @@ void retro_get_system_info(struct retro_system_info *info)
+ #define GIT_VERSION ""
+ #endif
+    info->library_version = "v1.7.4" GIT_VERSION;
+-   info->valid_extensions = "m3u|mdx|md|smd|gen|bin|cue|iso|chd|bms|sms|gg|sg|68k|sgd";
++   info->valid_extensions = "m3u|mdx|md|smd|gen|bin|cue|iso|chd|mmi|bms|sms|gg|sg|68k|sgd";
+    info->block_extract = false;
+    info->need_fullpath = true;
+ }
+@@ -3715,7 +3715,10 @@ void retro_unload_game(void)
+    }
+ 
+    if (system_hw == SYSTEM_MCD)
++   {
+       bram_save();
++      cdd_unload();
++   }
+ 
+    audio_shutdown();
+ 
