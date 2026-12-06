@@ -2,7 +2,7 @@
 # Copyright (C) 2018-present Team CoreELEC (https://coreelec.org)
 
 PKG_NAME="gpu-aml"
-PKG_VERSION="8deb0c1665bfc20fb97e43650510edf3d86b0c00"
+PKG_VERSION="4446e1ab275fbde0e10cea4f415d8f15370e4117"
 PKG_SHA256=""
 PKG_LICENSE="GPL"
 PKG_SITE="https://coreelec.org"
@@ -15,7 +15,7 @@ PKG_TOOLCHAIN="manual"
 
 make_target() {
   GPU_DRIVERS_ARCHITECTURE_REVISION="
-    bifrost/r44p0:n:n
+    bifrost/r54p1:n:n
     valhall/r44p0:y:n:jm
     valhall/r44p0:y:y:csf
   "
