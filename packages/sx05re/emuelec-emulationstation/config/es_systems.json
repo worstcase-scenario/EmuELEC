@@ -6446,6 +6446,31 @@
       ]
     },
 	{
+	"name": "vpinball",
+	"fullname": "Visual Pinball",
+	"manufacturer": "Visual Pinball",
+	"release": "2000",
+	"hardware": "pinball",
+	"path": "/storage/roms/vpinball",
+	"platform": "vpinball",
+	"theme": "vpinball",
+	"command": "default",
+	"extensions": [
+    ".vpx"
+	],
+	"emulators": [
+    {
+      "name": "vpinball",
+      "cores": [
+			{
+          "name": "vpinball",
+          "default": true
+			}
+		]
+		}
+	]
+	},
+	{
 	"name": "x16",
 	"fullname": "Commander X16",
 	"manufacturer": "X16Community",

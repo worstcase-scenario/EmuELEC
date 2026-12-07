@@ -1,0 +1,240 @@
+diff --git a/platforms/linux-aarch64/external.sh b/platforms/linux-aarch64/external.sh
+index d5f0a60..eab8a86 100755
+--- a/platforms/linux-aarch64/external.sh
++++ b/platforms/linux-aarch64/external.sh
+@@ -33,6 +33,11 @@ echo "  ZLIB_SHA: ${ZLIB_SHA}"
+ echo ""
+ 
+ NUM_PROCS=$(nproc)
++export NOCONFIGURE=1
++# cross-compile the autotools projects of the nested external.sh scripts as well
++export CONFIG_SITE="$(pwd)/external/cross.site"
++mkdir -p external
++printf 'cross_compiling=yes\nhost_alias=%s\nac_tool_prefix=%s-\n' "${VPX_HOST}" "${VPX_HOST}" > "${CONFIG_SITE}"
+ 
+ mkdir -p "external/linux-aarch64/${BUILD_TYPE}"
+ cd "external/linux-aarch64/${BUILD_TYPE}"
+@@ -50,50 +55,15 @@ if [ "${SDL3_EXPECTED_SHA}" != "${SDL3_FOUND_SHA}" ]; then
+    mkdir SDL3
+    cd SDL3
+ 
+-   curl -sL https://github.com/libsdl-org/SDL/archive/${SDL_SHA}.tar.gz -o SDL-${SDL_SHA}.tar.gz
+-   tar xzf SDL-${SDL_SHA}.tar.gz
+-   mv SDL-${SDL_SHA} SDL
+-   cd SDL
+-   cmake \
+-      -DSDL_SHARED=ON \
+-      -DSDL_STATIC=OFF \
+-      -DSDL_TEST_LIBRARY=OFF \
+-      -DSDL_X11=ON \
+-      -DSDL_KMSDRM=ON \
+-      -DCMAKE_BUILD_TYPE=${BUILD_TYPE} \
+-      -B build
+-   cmake --build build -- -j${NUM_PROCS}
+-   cd ..
+-
+-   curl -sL https://github.com/libsdl-org/SDL_image/archive/${SDL_IMAGE_SHA}.tar.gz -o SDL_image-${SDL_IMAGE_SHA}.tar.gz
+-   tar xzf SDL_image-${SDL_IMAGE_SHA}.tar.gz
+-   mv SDL_image-${SDL_IMAGE_SHA} SDL_image
+-   cd SDL_image
+-   ./external/download.sh
+-   cmake \
+-      -DBUILD_SHARED_LIBS=ON \
+-      -DSDLIMAGE_SAMPLES=OFF \
+-      -DSDLIMAGE_DEPS_SHARED=ON \
+-      -DSDLIMAGE_VENDORED=ON \
+-      -DSDLIMAGE_AVIF=OFF \
+-      -DSDLIMAGE_WEBP=OFF \
+-      -DSDL3_DIR=../SDL/build \
+-      -DCMAKE_BUILD_TYPE=${BUILD_TYPE} \
+-      -B build
+-   cmake --build build -- -j${NUM_PROCS}
+-   cd ..
+-
+    curl -sL https://github.com/libsdl-org/SDL_ttf/archive/${SDL_TTF_SHA}.tar.gz -o SDL_ttf-${SDL_TTF_SHA}.tar.gz
+    tar xzf SDL_ttf-${SDL_TTF_SHA}.tar.gz
+    mv SDL_ttf-${SDL_TTF_SHA} SDL_ttf
+    cd SDL_ttf
+-   ./external/download.sh
+    cmake \
+       -DBUILD_SHARED_LIBS=ON \
+       -DSDLTTF_SAMPLES=OFF \
+-      -DSDLTTF_VENDORED=ON \
++      -DSDLTTF_VENDORED=OFF \
+       -DSDLTTF_HARFBUZZ=ON \
+-      -DSDL3_DIR=../SDL/build \
+       -DCMAKE_BUILD_TYPE=${BUILD_TYPE} \
+       -B build
+    cmake --build build -- -j${NUM_PROCS}
+@@ -136,91 +106,6 @@ if [ "${FREEIMAGE_EXPECTED_SHA}" != "${FREEIMAGE_FOUND_SHA}" ]; then
+    cd ..
+ fi
+ 
+-#
+-# build bgfx
+-#
+-
+-BGFX_EXPECTED_SHA="${BGFX_CMAKE_VERSION}-${BGFX_PATCH_SHA}-001"
+-BGFX_FOUND_SHA="$([ -f bgfx/cache.txt ] && cat bgfx/cache.txt || echo "")"
+-
+-if [ "${BGFX_EXPECTED_SHA}" != "${BGFX_FOUND_SHA}" ]; then
+-   echo "Building BGFX. Expected: ${BGFX_EXPECTED_SHA}, Found: ${BGFX_FOUND_SHA}"
+-
+-   rm -rf bgfx
+-   mkdir bgfx
+-   cd bgfx
+-
+-   curl -sL https://github.com/bkaradzic/bgfx.cmake/releases/download/v${BGFX_CMAKE_VERSION}/bgfx.cmake.v${BGFX_CMAKE_VERSION}.tar.gz -o bgfx.cmake.v${BGFX_CMAKE_VERSION}.tar.gz
+-   tar xzf bgfx.cmake.v${BGFX_CMAKE_VERSION}.tar.gz
+-   curl -sL https://github.com/vpinball/bgfx/archive/${BGFX_PATCH_SHA}.tar.gz -o bgfx-${BGFX_PATCH_SHA}.tar.gz
+-   tar xzf bgfx-${BGFX_PATCH_SHA}.tar.gz
+-   cd bgfx.cmake
+-   rm -rf bgfx
+-   mv ../bgfx-${BGFX_PATCH_SHA} bgfx
+-   cmake -S. \
+-      -DBGFX_LIBRARY_TYPE=SHARED \
+-      -DBGFX_BUILD_TOOLS=OFF \
+-      -DBGFX_BUILD_EXAMPLES=OFF \
+-      -DBGFX_CONFIG_MULTITHREADED=ON \
+-      -DBGFX_CONFIG_MAX_FRAME_BUFFERS=256 \
+-      -DCMAKE_BUILD_TYPE=${BUILD_TYPE} \
+-      -B build
+-   cmake --build build -- -j${NUM_PROCS}
+-
+-   # Build shaderc as a host tool (always Release: it only runs at build time to
+-   # compile the embedded shaders, see src/shaders/bgfx/shaders.cmake)
+-   cmake -S. \
+-      -DBGFX_BUILD_TOOLS=ON \
+-      -DBGFX_BUILD_TOOLS_SHADER=ON \
+-      -DBGFX_BUILD_TOOLS_BIN2C=OFF \
+-      -DBGFX_BUILD_TOOLS_GEOMETRY=OFF \
+-      -DBGFX_BUILD_TOOLS_TEXTURE=OFF \
+-      -DBGFX_BUILD_EXAMPLES=OFF \
+-      -DCMAKE_BUILD_TYPE=Release \
+-      -B build-tools
+-   cmake --build build-tools --target shaderc -- -j${NUM_PROCS}
+-   cd ..
+-
+-   echo "$BGFX_EXPECTED_SHA" > cache.txt
+-
+-   cd ..
+-fi
+-
+-#
+-# build openxr
+-#
+-
+-OPENXR_EXPECTED_SHA="${OPENXR_SHA}"
+-OPENXR_FOUND_SHA="$([ -f openxr/cache.txt ] && cat openxr/cache.txt || echo "")"
+-
+-if [ "${OPENXR_EXPECTED_SHA}" != "${OPENXR_FOUND_SHA}" ]; then
+-   echo "Building OpenXR. Expected: ${OPENXR_EXPECTED_SHA}, Found: ${OPENXR_FOUND_SHA}"
+-
+-   rm -rf openxr
+-   mkdir openxr
+-   cd openxr
+-
+-   curl -sL https://github.com/KhronosGroup/OpenXR-SDK-Source/archive/${OPENXR_SHA}.tar.gz -o OpenXR-SDK-Source-${OPENXR_SHA}.tar.gz
+-   tar xzf OpenXR-SDK-Source-${OPENXR_SHA}.tar.gz
+-   mv OpenXR-SDK-Source-${OPENXR_SHA} openxr
+-   cd openxr
+-   cmake \
+-      -DBUILD_WITH_SYSTEM_JSONCPP=OFF \
+-      -DBUILD_TESTS=OFF \
+-      -DBUILD_API_LAYERS=OFF \
+-      -DCMAKE_DISABLE_FIND_PACKAGE_OpenGL=ON \
+-      -DCMAKE_DISABLE_FIND_PACKAGE_OpenGLES=ON \
+-      -DDYNAMIC_LOADER=ON \
+-      -DCMAKE_BUILD_TYPE=${BUILD_TYPE} \
+-      -B build
+-   cmake --build build -- -j${NUM_PROCS}
+-   cd ..
+-
+-   echo "$OPENXR_EXPECTED_SHA" > cache.txt
+-
+-   cd ..
+-fi
+-
+ #
+ # build pinmame
+ #
+@@ -502,12 +387,14 @@ if [ "${X264_EXPECTED_SHA}" != "${X264_FOUND_SHA}" ]; then
+    tar xzf x264-${X264_SHA}.tar.gz
+    mv x264-${X264_SHA} x264
+    cd x264
+-   ./configure \
++   AS=${VPX_HOST}-gcc ./configure \
+       --prefix="$(pwd)/../install" \
+       --enable-static \
+       --enable-pic \
+       --disable-cli \
+-      --disable-opencl
++      --disable-opencl \
++      --host=${VPX_HOST} \
++      --cross-prefix=${VPX_HOST}-
+    make -j${NUM_PROCS}
+    make install
+    cd ..
+@@ -537,7 +424,7 @@ if [ "${FFMPEG_EXPECTED_SHA}" != "${FFMPEG_FOUND_SHA}" ]; then
+    tar xzf FFmpeg-${FFMPEG_SHA}.tar.gz
+    mv FFmpeg-${FFMPEG_SHA} ffmpeg
+    cd ffmpeg
+-   PKG_CONFIG_PATH="$(pwd)/../../x264/install/lib/pkgconfig" LDFLAGS=-Wl,-rpath,\''$$$$ORIGIN'\' ./configure \
++   PKG_CONFIG_SYSROOT_DIR= PKG_CONFIG_PATH="$(pwd)/../../x264/install/lib/pkgconfig" LDFLAGS=-Wl,-rpath,\''$$$$ORIGIN'\' ./configure \
+       --enable-shared \
+       --disable-static \
+       --disable-programs \
+@@ -554,7 +441,12 @@ if [ "${FFMPEG_EXPECTED_SHA}" != "${FFMPEG_FOUND_SHA}" ]; then
+       --disable-doc \
+       --disable-debug \
+       --disable-avdevice \
+-      --disable-avfilter
++      --disable-avfilter \
++      --enable-cross-compile \
++      --cross-prefix=${VPX_HOST}- \
++      --arch=aarch64 \
++      --target-os=linux \
++      --pkg-config=pkg-config
+    make -j${NUM_PROCS}
+    cd ..
+ 
+@@ -775,11 +667,7 @@ fi
+ # copy libraries
+ #
+ 
+-cp -a SDL3/SDL/build/libSDL3.{so,so.*} ../../../third-party/runtime-libs/linux-aarch64
+-cp -r SDL3/SDL/include/SDL3 ../../../third-party/include/
+ 
+-cp -a SDL3/SDL_image/build/libSDL3_image.{so,so.*} ../../../third-party/runtime-libs/linux-aarch64
+-cp -r SDL3/SDL_image/include/SDL3_image ../../../third-party/include/
+ 
+ cp -a SDL3/SDL_ttf/build/libSDL3_ttf.{so,so.*} ../../../third-party/runtime-libs/linux-aarch64
+ cp -r SDL3/SDL_ttf/include/SDL3_ttf ../../../third-party/include/
+@@ -787,16 +675,6 @@ cp -r SDL3/SDL_ttf/include/SDL3_ttf ../../../third-party/include/
+ cp -a freeimage/freeimage/build/libfreeimage.{so,so.*} ../../../third-party/runtime-libs/linux-aarch64
+ cp freeimage/freeimage/Source/FreeImage.h ../../../third-party/include
+ 
+-cp -a bgfx/bgfx.cmake/build/cmake/bgfx/libbgfx.so ../../../third-party/runtime-libs/linux-aarch64
+-cp bgfx/bgfx.cmake/build/cmake/bimg/libbimg_encode.a ../../../third-party/build-libs/linux-aarch64
+-
+-# shaderc host tool (compiles the embedded BGFX shaders at build time)
+-mkdir -p ../../../third-party/tools/linux-aarch64
+-cp bgfx/bgfx.cmake/build-tools/cmake/bgfx/shaderc ../../../third-party/tools/linux-aarch64/
+-cp -r bgfx/bgfx.cmake/bgfx/include/bgfx ../../../third-party/include/
+-cp -r bgfx/bgfx.cmake/bimg/include/bimg ../../../third-party/include/
+-cp -r bgfx/bgfx.cmake/bx/include/bx ../../../third-party/include/
+-
+ cp -a pinmame/pinmame/build/libpinmame.{so,so.*} ../../../third-party/runtime-libs/linux-aarch64
+ mkdir -p ../../../third-party/include/pinmame
+ cp pinmame/pinmame/src/libpinmame/libpinmame.h ../../../third-party/include/pinmame
+@@ -846,10 +724,6 @@ cp libwinevbs/libwinevbs/include/libwinevbs.h ../../../third-party/include/libwi
+ cp -r libwinevbs/libwinevbs/wine/include/* ../../../third-party/include/libwinevbs/wine/include/
+ cp -r libwinevbs/libwinevbs/atl/include/* ../../../third-party/include/libwinevbs/atl/include/
+ 
+-cp -a openxr/openxr/build/src/loader/libopenxr_loader.so* ../../../third-party/runtime-libs/linux-aarch64
+-mkdir -p ../../../third-party/include/openxr
+-cp openxr/openxr/build/include/openxr/*.h ../../../third-party/include/openxr
+-
+ cp zlib/zlib/build/libz.a ../../../third-party/build-libs/linux-aarch64
+ 
+ cp libmysofa/libmysofa/build/src/libmysofa.a ../../../third-party/build-libs/linux-aarch64

@@ -1,0 +1,14 @@
+l1 = leftshift
+r1 = rightshift
+l2 = z
+r2 = /
+a = enter
+b = space
+x = 5
+y = f1
+start = 1
+back = esc
+up = leftctrl
+down = rightctrl
+left = leftshift
+right = rightshift

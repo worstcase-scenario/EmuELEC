@@ -488,6 +488,13 @@ case ${PLATFORM} in
             RUNTHIS='jzintv.sh "${ROMNAME}"'
         fi
 		;;
+		"vpinball")
+        if [ "${EMU}" = "vpinball" ]; then
+            VIRTUAL_KB=$(emuelec-utils set_gptokeyb "vpinball" "${GPTOKEYB}")
+            set_kill_keys "VPinballX_GL"
+            RUNTHIS='${TBASH} vpinballstart.sh "${ROMNAME}"'
+        fi
+		;;
 		"x16")
         if [ "${EMU}" = "x16emu" ]; then
             set_kill_keys "x16emu"
