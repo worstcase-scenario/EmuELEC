@@ -4719,6 +4719,34 @@
       ]
     },
     {
+      "name": "supracan",
+      "fullname": "Super A'Can",
+      "manufacturer": "Funtech",
+      "release": "1995",
+      "hardware": "console",
+      "path": "/storage/roms/supracan",
+      "platform": "supracan",
+      "theme": "supracan",
+      "command": "default",
+      "extensions": [
+        ".7z",
+        ".bin",
+        ".can",
+        ".zip"
+      ],
+      "emulators": [
+        {
+          "name": "libretro",
+          "cores": [
+            {
+              "name": "v_bear",
+              "default": true
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "freej2me",
       "fullname": "Java Games",
       "manufacturer": "freej2me",
