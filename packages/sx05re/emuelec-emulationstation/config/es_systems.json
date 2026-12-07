@@ -2878,6 +2878,9 @@
             {
               "name": "mednafen_vb",
               "default": true
+            },
+            {
+              "name": "vboycolor"
             }
           ]
         }
