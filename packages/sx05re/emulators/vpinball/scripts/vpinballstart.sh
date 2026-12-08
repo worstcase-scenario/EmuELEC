@@ -9,5 +9,9 @@ if [ ! -f "${CONF}/VPinballX.ini" ]; then
   cp /usr/config/vpinball/VPinballX.ini "${CONF}/"
 fi
 
+# PinMAME falls back to ~/.pinmame for tables without a pinmame folder next to them
+mkdir -p /storage/roms/vpinball/pinmame
+[ -e /storage/.pinmame ] || ln -s /storage/roms/vpinball/pinmame /storage/.pinmame
+
 export SDL_VIDEODRIVER=kmsdrm
 /usr/lib/vpinball/VPinballX_GL -PrefPath "${CONF}/" -Play "${1}"
