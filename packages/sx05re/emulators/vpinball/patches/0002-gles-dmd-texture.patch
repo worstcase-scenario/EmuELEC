@@ -1,0 +1,48 @@
+--- a/src/renderer/Sampler.cpp	2026-12-08 18:44:02.727703992 +0000
++++ b/src/renderer/Sampler.cpp	2026-12-08 18:44:02.802235722 +0000
+@@ -77,7 +77,11 @@
+    else if (surf->m_format == BaseTexture::RGB_FP32)
+       format = colorFormat::RGB32F;
+    else if (surf->m_format == BaseTexture::BW_FP32)
++#ifdef __OPENGLES__
++      format = colorFormat::RED16F; // R32F is not filterable on GLES without OES_texture_float_linear
++#else
+       format = colorFormat::RED32F;
++#endif
+    else if (surf->m_format == BaseTexture::BW)
+       format = colorFormat::GREY8;
+    else
+@@ -657,7 +661,11 @@
+    else if (surf->m_format == BaseTexture::RGB_FP32)
+       format = colorFormat::RGB32F;
+    else if (surf->m_format == BaseTexture::BW_FP32)
++#ifdef __OPENGLES__
++      format = colorFormat::RED16F; // R32F is not filterable on GLES without OES_texture_float_linear
++#else
+       format = colorFormat::RED32F;
++#endif
+    else if (surf->m_format == BaseTexture::BW)
+       format = colorFormat::GREY8;
+    else
+@@ -669,8 +677,8 @@
+       else if (format == colorFormat::SRGBA)
+          format = colorFormat::RGBA;
+    }
+-   const GLuint col_type = ((format == RGBA32F) || (format == RGB32F)) ? GL_FLOAT : ((format == RGB16F) || (format == RGBA16F)) ? GL_HALF_FLOAT : (format == RGB5) ? GL_UNSIGNED_SHORT_5_6_5 : GL_UNSIGNED_BYTE;
+-   const GLuint col_format = ((format == GREY8) || (format == RED16F))                                                                                                      ? GL_RED
++   const GLuint col_type = ((format == RGBA32F) || (format == RGB32F) || (format == RED32F) || (format == RED16F)) ? GL_FLOAT : ((format == RGB16F) || (format == RGBA16F)) ? GL_HALF_FLOAT : (format == RGB5) ? GL_UNSIGNED_SHORT_5_6_5 : GL_UNSIGNED_BYTE;
++   const GLuint col_format = ((format == GREY8) || (format == RED16F) || (format == RED32F))                                                                                                      ? GL_RED
+       : ((format == GREY_ALPHA) || (format == RG16F))                                                                                                                       ? GL_RG
+       : ((format == RGB) || (format == RGB8) || (format == SRGB) || (format == SRGB8) || (format == RGB5) || (format == RGB10) || (format == RGB16F) || (format == RGB32F)) ? GL_RGB
+                                                                                                                                                                             : GL_RGBA;
+@@ -704,8 +712,8 @@
+    const unsigned int Width = surf->width();
+    const unsigned int Height = surf->height();
+ 
+-   const GLuint col_type = ((Format == RGBA32F) || (Format == RGB32F)) ? GL_FLOAT : ((Format == RGB16F) || (Format == RGBA16F)) ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE;
+-   const GLuint col_format = ((Format == GREY8) || (Format == RED16F))                                                                                                      ? GL_RED
++   const GLuint col_type = ((Format == RGBA32F) || (Format == RGB32F) || (Format == RED32F) || (Format == RED16F)) ? GL_FLOAT : ((Format == RGB16F) || (Format == RGBA16F)) ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE;
++   const GLuint col_format = ((Format == GREY8) || (Format == RED16F) || (Format == RED32F))                                                                                                      ? GL_RED
+       : ((Format == GREY_ALPHA) || (Format == RG16F))                                                                                                                       ? GL_RG
+       : ((Format == RGB) || (Format == RGB8) || (Format == SRGB) || (Format == SRGB8) || (Format == RGB5) || (Format == RGB10) || (Format == RGB16F) || (Format == RGB32F)) ? GL_RGB
+                                                                                                                                                                             : GL_RGBA;
