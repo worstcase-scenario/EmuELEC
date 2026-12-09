@@ -2142,7 +2142,10 @@
             },
             {
               "name": "desmume"
-            }
+            },
+			{
+          "name": "melondsds"
+			}
           ]
         }
       ]
@@ -6493,6 +6496,51 @@
 			{
           "name": "x16emu",
           "default": true
+			}
+		]
+		}
+	]
+	},
+	{
+	"name": "apple2gs",
+	"fullname": "Apple IIgs",
+	"manufacturer": "Apple",
+	"release": "1986",
+	"hardware": "computer",
+	"path": "/storage/roms/apple2gs",
+	"platform": "apple2gs",
+	"theme": "apple2gs",
+	"command": "default",
+	"extensions": [
+    ".2mg",
+    ".po",
+    ".hdv",
+    ".dsk",
+    ".do",
+    ".nib",
+    ".woz",
+    ".cmd"
+	],
+	"emulators": [
+    {
+      "name": "gsplus",
+      "cores": [
+			{
+          "name": "gsplus",
+          "default": true,
+          "incompatible": [".cmd"]
+			}
+		]
+		},
+    {
+      "name": "libretro",
+      "cores": [
+			{
+          "name": "mame",
+          "incompatible": [".2mg", ".po", ".hdv", ".dsk", ".do", ".nib", ".woz"]
+			},
+			{
+          "name": "mame_auto"
 			}
 		]
 		}

@@ -501,6 +501,12 @@ case ${PLATFORM} in
             RUNTHIS='${TBASH} x16emustart.sh "${ROMNAME}"'
         fi
 		;;
+		"apple2gs")
+        if [ "${EMU}" = "gsplus" ]; then
+            set_kill_keys "gsplus"
+            RUNTHIS='${TBASH} gsplusstart.sh "${ROMNAME}"'
+        fi
+		;;
 		"oricatmos")
         if [ "${EMU}" = "oricutron" ]; then
             set_kill_keys "oricutron"

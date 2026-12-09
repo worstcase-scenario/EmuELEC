@@ -1,0 +1,34 @@
+# GSplus gptokeyb configuration.
+#
+# A/B (south/east) and the left analog stick are handled by GSplus itself
+# as Apple IIgs joystick and are therefore left unmapped here.
+#
+# Game-specific mapping: save a copy under the game's name, e.g.
+# /storage/.config/emuelec/configs/gsplus/gptk/Arkanoid (1988)(Taito)[cr].gptk
+# If no game file is found, gsplus.gptk is used.
+
+back  = esc
+start = enter
+
+x = space
+y = tab
+
+l1 = f4
+r1 = mouse_left
+
+# D-pad -> cursor keys
+up = up
+down = down
+left = left
+right = right
+
+# Right analog -> mouse
+right_analog_up = mouse_movement_up
+right_analog_down = mouse_movement_down
+right_analog_left = mouse_movement_left
+right_analog_right = mouse_movement_right
+
+mouse_scale = 2048
+mouse_delay = 16
+deadzone_x = 4000
+deadzone_y = 4000
