@@ -1,7 +1,7 @@
-l1 = leftshift
-r1 = rightshift
-l2 = z
-r2 = /
+l1 = z
+r1 = /
+l2 = leftshift
+r2 = rightshift
 a = enter
 b = space
 x = 5
