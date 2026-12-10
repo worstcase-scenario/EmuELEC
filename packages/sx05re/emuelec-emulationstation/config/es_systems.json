@@ -4879,6 +4879,9 @@
             {
               "name": "arduous",
               "default": true
+            },
+            {
+              "name": "ardens"
             }
           ]
         }

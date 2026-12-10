@@ -1,0 +1,23 @@
+diff --git a/src/libretro_core/libretro_impl.cpp b/src/libretro_core/libretro_impl.cpp
+index 4808019..c810d7f 100644
+--- a/src/libretro_core/libretro_impl.cpp
++++ b/src/libretro_core/libretro_impl.cpp
+@@ -13,6 +13,7 @@
+ #include <inttypes.h>
+ #include <stdarg.h>
+ #include <stdio.h>
++#include <string.h>
+ 
+ constexpr double FPS = 60.0;
+ 
+@@ -316,7 +317,9 @@ bool retro_load_game(const struct retro_game_info* game)
+         return false;
+     }
+     absim::istrstream f((char const*)game->data, game->size);
+-    std::string err = arduboy->load_file(game->path, f);
++    // RetroArch passes "archive.zip#game.hex" for archives
++    char const* name = strrchr(game->path, '#');
++    std::string err = arduboy->load_file(name ? name + 1 : game->path, f);
+     if(!err.empty())
+     {
+         func_log(RETRO_LOG_ERROR, "%s\n", err.c_str());

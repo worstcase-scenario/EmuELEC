@@ -1,0 +1,13 @@
+diff --git a/src/libretro_core/libretro_impl.cpp b/src/libretro_core/libretro_impl.cpp
+index 2e07975..4808019 100644
+--- a/src/libretro_core/libretro_impl.cpp
++++ b/src/libretro_core/libretro_impl.cpp
+@@ -166,7 +166,7 @@ void retro_get_system_info(struct retro_system_info* info)
+     info->library_version = ARDENS_VERSION;
+     info->need_fullpath = false;
+     info->valid_extensions = "hex|arduboy";
+-    info->block_extract = true;
++    info->block_extract = false;
+ }
+ 
+ void retro_get_system_av_info(struct retro_system_av_info* info)
