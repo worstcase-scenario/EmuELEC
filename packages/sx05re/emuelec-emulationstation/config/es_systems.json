@@ -4254,6 +4254,38 @@
       ]
     },
     {
+      "name": "pocketstation",
+      "fullname": "Sony PocketStation",
+      "manufacturer": "Sony",
+      "release": "1999",
+      "hardware": "portable",
+      "path": "/storage/roms/pocketstation",
+      "platform": "pocketstation",
+      "theme": "pocketstation",
+      "command": "default",
+      "extensions": [
+        ".7z",
+        ".bin",
+        ".gme",
+        ".mcd",
+        ".mcr",
+        ".mcs",
+        ".pss",
+        ".zip"
+      ],
+      "emulators": [
+        {
+          "name": "libretro",
+          "cores": [
+            {
+              "name": "pokket",
+              "default": true
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "psx",
       "fullname": "Sony Playstation",
       "manufacturer": "Sony",
@@ -6452,6 +6484,31 @@
           "cores": [
             {
               "name": "pockethle",
+              "default": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "playdate",
+      "fullname": "Playdate",
+      "manufacturer": "Panic",
+      "release": "2022",
+      "hardware": "portable",
+      "path": "/storage/roms/playdate",
+      "platform": "playdate",
+      "theme": "playdate",
+      "command": "default",
+      "extensions": [
+        ".zip"
+      ],
+      "emulators": [
+        {
+          "name": "libretro",
+          "cores": [
+            {
+              "name": "cranked",
               "default": true
             }
           ]
