@@ -9,7 +9,7 @@
 install_java
 
 if [[ -f "/storage/roms/bios/jdk/eeversion" ]]; then
-    cp -rf /usr/lib/libretro/freej2me-lr.jar ${HOME}/roms/bios
+    cp -rf /usr/lib/libretro/freej2me_plus-lr.jar ${HOME}/roms/bios
 else
     exit 1
 fi

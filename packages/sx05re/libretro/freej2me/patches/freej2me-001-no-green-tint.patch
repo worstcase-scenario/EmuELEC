@@ -1,0 +1,22 @@
+diff --git a/src/libretro/freej2me_libretro.h b/src/libretro/freej2me_libretro.h
+index d4e6ab7..a6cf071 100644
+--- a/src/libretro/freej2me_libretro.h
++++ b/src/libretro/freej2me_libretro.h
+@@ -380,7 +380,7 @@ struct retro_core_option_v2_definition core_options[] =
+ 			{ "Red",      NULL },
+ 			{ NULL, NULL },
+ 		},
+-		"Green"
++		"Disabled"
+ 	},
+ 	{
+ 		"freej2me_fps",
+@@ -1205,7 +1205,7 @@ struct retro_core_option_definition core_options_v1 [] =
+ 			{ "Red",      NULL },
+ 			{ NULL, NULL },
+ 		},
+-		"Green"
++		"Disabled"
+ 	},
+ 	{
+ 		"freej2me_fps",
