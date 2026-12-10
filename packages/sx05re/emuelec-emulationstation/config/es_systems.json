@@ -4756,6 +4756,36 @@
       ]
     },
     {
+      "name": "dingoo",
+      "fullname": "Dingoo A320",
+      "manufacturer": "Dingoo",
+      "release": "2009",
+      "hardware": "portable",
+      "path": "/storage/roms/dingoo",
+      "platform": "dingoo",
+      "theme": "dingoo",
+      "command": "default",
+      "extensions": [
+        ".7z",
+        ".app",
+        ".c2s",
+        ".c3s",
+        ".cc",
+        ".zip"
+      ],
+      "emulators": [
+        {
+          "name": "libretro",
+          "cores": [
+            {
+              "name": "dingooemu",
+              "default": true
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "freej2me",
       "fullname": "Java Games",
       "manufacturer": "freej2me",
