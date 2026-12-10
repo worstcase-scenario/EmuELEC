@@ -2911,6 +2911,9 @@
             {
               "name": "same_cdi",
               "default": true
+            },
+            {
+              "name": "zcdi"
             }
           ]
         }

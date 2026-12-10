@@ -389,6 +389,7 @@ vircon32 \
 virtualxt \
 wasm4 \
 yabasanshiro \
+zcdi \
 zeebx"
 
 LIBRETRO_EXTRA_CORES="chailove \

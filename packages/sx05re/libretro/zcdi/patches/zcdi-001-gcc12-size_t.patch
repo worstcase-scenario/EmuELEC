@@ -1,0 +1,10 @@
+diff --git a/src/chips/mcd212/mcd212.h b/src/chips/mcd212/mcd212.h
+index fa440a6..18cd17a 100644
+--- a/src/chips/mcd212/mcd212.h
++++ b/src/chips/mcd212/mcd212.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#include <stddef.h>
+ #include <cstdint>
+ #include <vector>
+ 
