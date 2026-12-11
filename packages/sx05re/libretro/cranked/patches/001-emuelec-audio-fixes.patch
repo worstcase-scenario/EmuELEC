@@ -1,0 +1,4323 @@
+diff --git a/core/Audio.cpp b/core/Audio.cpp
+index 20bc938..946775b 100644
+--- a/core/Audio.cpp
++++ b/core/Audio.cpp
+@@ -1,6 +1,9 @@
+ #include "Audio.hpp"
+ #include "Cranked.hpp"
+ 
++#define MINIMP3_IMPLEMENTATION
++#include "minimp3/minimp3_ex.h"
++
+ using namespace cranked;
+ 
+ SoundSource_32::SoundSource_32(Cranked &cranked, ResourceType type, void *address) : NativeResource(cranked, type, address) {
+@@ -103,7 +106,7 @@ PDSynthLFO_32::PDSynthLFO_32(Cranked &cranked, LFOType type) : PDSynthSignal_32(
+ PDSynthEnvelope_32::PDSynthEnvelope_32(Cranked &cranked, float attack, float decay, float sustain, float release)
+         : PDSynthSignal_32(cranked, ResourceType::Envelope, this), attack(attack), decay(decay), sustain(sustain), release(release) {}
+ 
+-PDSynth_32::PDSynth_32(Cranked &cranked) : SoundSource_32(cranked, ResourceType::Synth, this), envelope(cranked.heap.construct<PDSynthEnvelope_32>(cranked)) {}
++PDSynth_32::PDSynth_32(Cranked &cranked) : SoundSource_32(cranked, ResourceType::Synth, this), envelope(cranked.heap.construct<PDSynthEnvelope_32>(cranked, 0.0f, 0.0f, 1.0f, 0.0f)) {}
+ 
+ ControlSignal_32::ControlSignal_32(Cranked &cranked) : PDSynthSignal_32(cranked, ResourceType::ControlSignal, this) {}
+ 
+@@ -111,23 +114,99 @@ PDSynthInstrument_32::PDSynthInstrument_32(Cranked &cranked) : SoundSource_32(cr
+ 
+ Audio::Audio(Cranked &cranked) : cranked(cranked), heap(cranked.heap) {}
+ 
+-AudioSample Audio::loadSample(const string &path) {
+-    auto audio = cranked.rom->getAudio(path);
+-    auto sample = heap.construct<AudioSample_32>(cranked, audio.data.size());
+-    memcpy(sample->data.data(), audio.data.data(), audio.data.size());
++static Rom::Audio decodeMP3(const vector<uint8> &data) {
++    mp3dec_t decoder;
++    mp3dec_file_info_t info{};
++    if (mp3dec_load_buf(&decoder, data.data(), data.size(), &info, nullptr, nullptr) or !info.samples)
++        throw CrankedError("Failed to decode MP3");
++    Rom::Audio audio{info.channels == 2 ? SoundFormat::Stereo16bit : SoundFormat::Mono16bit, (uint32) info.hz};
++    audio.samples.assign(info.buffer, info.buffer + info.samples);
++    audio.data.resize(info.samples * 2);
++    memcpy(audio.data.data(), info.buffer, audio.data.size());
++    free(info.buffer);
++    return audio;
++}
++
++AudioSample Audio::loadSample(const string &path, bool keepData) {
++    Rom::Audio audio;
++    try {
++        audio = cranked.rom->getAudio(path);
++    } catch (exception &) {
++        audio = decodeMP3(cranked.rom->readRomFile(path, ".mp3", { ".pda", ".wav", ".aiff" }));
++    }
++    auto sample = heap.construct<AudioSample_32>(cranked, keepData ? audio.data.size() : 0);
++    if (keepData)
++        memcpy(sample->data.data(), audio.data.data(), audio.data.size());
+     sample->soundFormat = audio.soundFormat;
+     sample->sampleRate = audio.sampleRate;
++    sample->pcm = std::move(audio.samples);
++    auto format = audio.soundFormat;
++    sample->channels = format == SoundFormat::Stereo8bit or format == SoundFormat::Stereo16bit or format == SoundFormat::StereoADPCM ? 2 : 1;
+     return sample;
+ }
+ 
++/// Processes an effect and blends the result by its mix level
++static bool applyEffect(SoundEffect effect, int32 *left, int32 *right, int len, bool active) {
++    float mix = clamp(effect->mixLevel + (effect->mixModulator ? effect->mixModulator->getValue() : 0), 0.0f, 1.0f);
++    vector<int32> dryL(left, left + len), dryR(right, right + len);
++    if (!effect->process(left, right, len, active))
++        return false;
++    for (int i = 0; i < len; i++) {
++        left[i] = (int32) ((float) dryL[i] * (1 - mix) + (float) left[i] * mix);
++        right[i] = (int32) ((float) dryR[i] * (1 - mix) + (float) right[i] * mix);
++    }
++    return true;
++}
++
+ void Audio::sampleAudio(int16 *samples, int len) {
+-    // Todo: TEMP
+-    // static int frames;
+-    // for (int i = 0; i < len; i++) {
+-    //     auto val = (int16)(sin(frames++ / 44100.0 * 2 * numbers::pi * 500) * 4000);
+-    //     samples[i * 2] = val;
+-    //     samples[i * 2 + 1] = val;
+-    // }
++    vector<SoundChannel> active{};
++    if (mainChannel)
++        active.push_back(mainChannel.get());
++    for (auto &channel : channels)
++        active.push_back(channel.get());
++
++    // Sequences schedule notes ahead of rendering
++    for (auto channel : active)
++        for (auto &source : vector(channel->sources.begin(), channel->sources.end()))
++            if (auto sequence = dynamic_cast<SoundSequence_32 *>(source.get()); sequence and sequence->playing)
++                sequence->advance(sampleTime, len);
++
++    vector<int32> masterL(len), masterR(len), mixL(len), mixR(len);
++    vector<int16> left(len), right(len);
++    for (auto channel : active) {
++        fill(mixL.begin(), mixL.end(), 0);
++        fill(mixR.begin(), mixR.end(), 0);
++        bool any{};
++        for (auto &sourceRef : vector(channel->sources.begin(), channel->sources.end())) {
++            SoundSource source = sourceRef.get();
++            if (!source->playing)
++                continue;
++            any = true;
++            source->sampleAudio(left.data(), right.data(), len);
++            for (int i = 0; i < len; i++) {
++                mixL[i] += (int32) ((float) left[i] * source->leftVolume);
++                mixR[i] += (int32) ((float) right[i] * source->rightVolume);
++            }
++        }
++        if (channel != mainChannel.get())
++            for (auto &effect : channel->effects)
++                any |= applyEffect(effect.get(), mixL.data(), mixR.data(), len, any);
++        float volume = channel->volume * (channel->volumeModulator ? max(0.0f, channel->volumeModulator->getValue()) : 1.0f);
++        float pan = clamp(channel->pan + (channel->panModulator ? channel->panModulator->getValue() : 0.0f), -1.0f, 1.0f);
++        float volL = volume * min(1.0f, 1 - pan), volR = volume * min(1.0f, 1 + pan);
++        for (int i = 0; i < len; i++) {
++            masterL[i] += (int32) ((float) mixL[i] * volL);
++            masterR[i] += (int32) ((float) mixR[i] * volR);
++        }
++    }
++    if (mainChannel) // Global effects
++        for (auto &effect : mainChannel->effects)
++            applyEffect(effect.get(), masterL.data(), masterR.data(), len, true);
++    for (int i = 0; i < len; i++) {
++        samples[i * 2] = (int16) clamp(masterL[i], -32768, 32767);
++        samples[i * 2 + 1] = (int16) clamp(masterR[i], -32768, 32767);
++    }
++    sampleTime += len;
+ }
+ 
+ void Audio::reset() {
+@@ -142,3 +221,818 @@ void Audio::reset() {
+ void Audio::init() {
+     mainChannel = cranked.heap.construct<SoundChannel_32>(cranked);
+ }
++
++void AudioPlayerBase::render(AudioSample_32 *sample, int16 *left, int16 *right, int length) {
++    if (!sample or sample->pcm.empty() or paused) {
++        memset(left, 0, length * 2);
++        memset(right, 0, length * 2);
++        return;
++    }
++    int frames = sample->frames();
++    int start = loopStart > 0 ? min(loopStart, frames) : 0;
++    int end = loopEnd > 0 ? min(loopEnd, frames) : frames;
++    double step = (double) rate * sample->sampleRate / AUDIO_SAMPLING_RATE;
++    uint32 now = cranked.audio.sampleTime;
++    for (int i = 0; i < length; i++) {
++        if (!playing or end <= start or (int32) (now + i - startTime) < 0) {
++            left[i] = right[i] = 0;
++            continue;
++        }
++        if (position >= end or position < 0 or (position < start and step < 0)) {
++            if (repeat == 1) {
++                playing = false;
++                position = 0;
++                left[i] = right[i] = 0;
++                cranked.audio.pendingCallbacks.emplace_back(this, 0);
++                continue;
++            }
++            if (repeat > 1)
++                repeat--;
++            position = step < 0 ? end - 1 : start;
++            cranked.audio.pendingCallbacks.emplace_back(this, 1);
++        }
++        int index = (int) position * sample->channels;
++        left[i] = sample->pcm[index];
++        right[i] = sample->pcm[index + sample->channels - 1];
++        position += step;
++    }
++}
++
++void SamplePlayer_32::sampleAudio(int16 *left, int16 *right, int length) {
++    render(sample.get(), left, right, length);
++}
++
++void FilePlayer_32::sampleAudio(int16 *left, int16 *right, int length) {
++    render(getSample(), left, right, length);
++    if (leftFadeSpeed != 0 or rightFadeSpeed != 0) {
++        auto approach = [&](float &volume, float target, float &speed) {
++            volume += speed * (float) length;
++            if (speed > 0 ? volume >= target : volume <= target) {
++                volume = target;
++                speed = 0;
++            }
++        };
++        approach(leftVolume, leftFadeTarget, leftFadeSpeed);
++        approach(rightVolume, rightFadeTarget, rightFadeSpeed);
++        if (leftFadeSpeed == 0 and rightFadeSpeed == 0)
++            cranked.audio.pendingCallbacks.emplace_back(this, 2);
++    }
++}
++
++void Audio::dispatchCallbacks() {
++    auto events = std::move(pendingCallbacks);
++    pendingCallbacks.clear();
++    for (auto &[source, kind] : events) {
++        cref_t callback = source->completionCallback, userdata = source->completionCallbackUserdata;
++        int luaCallback = source->luaCompletionCallback, luaArg = source->luaCompletionArg;
++        if (kind == 1) {
++            auto player = dynamic_cast<AudioPlayerBase *>(source.get());
++            callback = player->loopCallback, userdata = player->loopCallbackUserdata;
++            luaCallback = player->luaLoopCallback, luaArg = player->luaLoopArg;
++        } else if (kind == 2) {
++            auto player = dynamic_cast<FilePlayer_32 *>(source.get());
++            callback = player->volumeFadeCallback, userdata = player->volumeFadeUserdata;
++            luaCallback = player->luaFadeCallback, luaArg = player->luaFadeArg;
++        }
++        if (callback and cranked.nativeEngine.isLoaded())
++            cranked.nativeEngine.invokeEmulatedFunction<void, ArgType::void_t, ArgType::ptr_t, ArgType::uint32_t>(callback, (void *) source.get(), userdata);
++        if (luaCallback and cranked.luaEngine.isLoaded()) {
++            auto context = cranked.getLuaContext();
++            lua_rawgeti(context, LUA_REGISTRYINDEX, luaCallback);
++            cranked.luaEngine.pushResource(source.get());
++            if (luaArg)
++                lua_rawgeti(context, LUA_REGISTRYINDEX, luaArg);
++            else
++                lua_pushnil(context);
++            if (lua_pcall(context, 2, 0, 0) != LUA_OK) {
++                cranked.logMessage(LogLevel::Error, "Sound callback error: %s", lua_tostring(context, -1));
++                lua_pop(context, 1);
++            }
++        }
++    }
++}
++
++bool FilePlayer_32::load(const string &file) {
++    sample.reset();
++    path.clear();
++    position = 0;
++    string base = file;
++    for (auto extension : {".pda", ".mp3"})
++        if (base.ends_with(extension))
++            base.resize(base.size() - 4);
++    if (!cranked.rom->findRomFile(base + ".pda") and !cranked.rom->findRomFile(base + ".mp3") and !cranked.rom->findRomFile(base))
++        return false;
++    path = base;
++    return true;
++}
++
++AudioSample_32 *FilePlayer_32::getSample() {
++    if (!sample and !path.empty()) {
++        try {
++            sample = cranked.audio.loadSample(path, false);
++        } catch (exception &ex) {
++            cranked.logMessage(LogLevel::Error, "Failed to load audio file `%s`: %s", path.c_str(), ex.what());
++            path.clear();
++        }
++    }
++    return sample.get();
++}
++
++static uint32 xorshift(uint32 &state) {
++    state ^= state << 13;
++    state ^= state >> 17;
++    state ^= state << 5;
++    return state;
++}
++
++float PDSynthLFO_32::getValue() {
++    double t = max(0.0, (double) (int32) (cranked.audio.sampleTime - startTime) / AUDIO_SAMPLING_RATE);
++    double hold = (double) holdOffSamples / AUDIO_SAMPLING_RATE, ramp = (double) rampTimeSamples / AUDIO_SAMPLING_RATE;
++    float amount = 1;
++    if (t < hold)
++        amount = 0;
++    else if (ramp > 0 and t < hold + ramp)
++        amount = (float) ((t - hold) / ramp);
++    double cycles = phase + rate * t;
++    auto f = (float) (cycles - floor(cycles));
++    float wave;
++    switch (type) {
++        case LFOType::Square: wave = f < 0.5f ? 1.0f : -1.0f; break;
++        case LFOType::Triangle: wave = f < 0.5f ? 4 * f - 1 : 3 - 4 * f; break;
++        case LFOType::Sine: wave = sinf(2 * (float) numbers::pi * f); break;
++        case LFOType::SampleAndHold: {
++            auto state = (uint32) (int64) floor(cycles) * 2654435761u + 1;
++            for (int i = 0; i < 3; i++)
++                xorshift(state);
++            wave = (float) state / 2147483648.0f - 1;
++            break;
++        }
++        case LFOType::SawtoothUp: wave = 2 * f - 1; break;
++        case LFOType::SawtoothDown: wave = 1 - 2 * f; break;
++        case LFOType::Arpeggiator: // Steps are half steps, frequency modulation is in octaves
++            if (arpeggiationSteps.empty())
++                return center;
++            return center + arpeggiationSteps[(size_t) (int64) floor(cycles) % arpeggiationSteps.size()] / 12;
++        default: wave = 0; break; // Todo: Function LFO
++    }
++    return center + depth * amount * wave;
++}
++
++float PDSynthEnvelope_32::stageLevel(uint32 time) const {
++    float dt = (float) (int32) (time - noteOnTime), a = attack * AUDIO_SAMPLING_RATE, d = decay * AUDIO_SAMPLING_RATE;
++    if (dt < 0)
++        return 0;
++    if (dt < a)
++        return dt / a;
++    dt -= a;
++    if (dt < d)
++        return 1 - (1 - sustain) * dt / d;
++    return sustain;
++}
++
++float PDSynthEnvelope_32::level(uint32 time) {
++    if (!active)
++        return 0;
++    if (!released and lengthSamples >= 0 and (int32) (time - noteOnTime) >= lengthSamples)
++        noteOff(noteOnTime + lengthSamples);
++    if (!released)
++        return stageLevel(time);
++    float dt = (float) (int32) (time - releaseTime), r = release * AUDIO_SAMPLING_RATE;
++    if (dt >= r) {
++        active = false;
++        return 0;
++    }
++    return releaseLevel * (1 - dt / r);
++}
++
++float PDSynthEnvelope_32::getValue() {
++    return level(cranked.audio.sampleTime) * scale + offset;
++}
++
++void PDSynthEnvelope_32::trigger(float vel, uint32 time, int length) {
++    if (active and !released and legato)
++        return;
++    active = true;
++    released = false;
++    velocity = vel;
++    noteOnTime = time;
++    lengthSamples = length;
++}
++
++void PDSynthEnvelope_32::noteOff(uint32 time) {
++    if (!active or released)
++        return;
++    releaseLevel = stageLevel(time);
++    released = true;
++    releaseTime = time;
++}
++
++void PDSynth_32::playNote(float freq, float vel, int lengthSamples, uint32 when) {
++    noteEvents.emplace(when, NoteEvent{true, freq, vel, lengthSamples});
++    playing = true;
++}
++
++void PDSynth_32::noteOff(uint32 when) {
++    noteEvents.emplace(when, NoteEvent{false});
++}
++
++void PDSynth_32::stop() {
++    noteEvents.clear();
++    noteActive = false;
++    if (envelope)
++        envelope->active = false;
++    playing = false;
++}
++
++Synth PDSynth_32::copy() {
++    auto synth = cranked.audio.allocateSource<PDSynth_32>();
++    synth->waveform = waveform;
++    synth->sample = sample;
++    synth->sampleSustainStart = sampleSustainStart;
++    synth->sampleSustainEnd = sampleSustainEnd;
++    synth->waveTableLog2size = waveTableLog2size;
++    synth->waveTableColumns = waveTableColumns;
++    synth->waveTableRows = waveTableRows;
++    if (envelope) {
++        auto env = synth->envelope;
++        env->attack = envelope->attack, env->decay = envelope->decay, env->sustain = envelope->sustain, env->release = envelope->release;
++    } else
++        synth->envelope = nullptr;
++    synth->transposeHalfSteps = transposeHalfSteps;
++    synth->frequencyModulator = frequencyModulator;
++    synth->amplitudeModulator = amplitudeModulator;
++    for (int i = 0; i < 4; i++) {
++        synth->parameters[i] = parameters[i];
++        synth->parameterModulators[i] = parameterModulators[i];
++    }
++    synth->leftVolume = leftVolume;
++    synth->rightVolume = rightVolume;
++    synth->legato = legato;
++    return synth;
++}
++
++void PDSynth_32::sampleAudio(int16 *left, int16 *right, int length) {
++    uint32 base = cranked.audio.sampleTime;
++    float freqMod = frequencyModulator ? frequencyModulator->getValue() : 0;
++    float ampMod = amplitudeModulator ? max(0.0f, amplitudeModulator->getValue()) : 1;
++    float params[4];
++    for (int i = 0; i < 4; i++)
++        params[i] = clamp(parameters[i] + (parameterModulators[i] ? parameterModulators[i]->getValue() : 0), 0.0f, 1.0f);
++    SynthSignalValue modulators[]{frequencyModulator.get(), amplitudeModulator.get(), parameterModulators[0].get(), parameterModulators[1].get(), parameterModulators[2].get(), parameterModulators[3].get()};
++    float transposeFactor = powf(2, (transposeHalfSteps + instrumentTranspose) / 12) * powf(2, freqMod);
++    for (int i = 0; i < length; i++) {
++        uint32 now = base + i;
++        while (!noteEvents.empty() and (int32) (noteEvents.begin()->first - now) <= 0) {
++            auto event = noteEvents.begin()->second;
++            noteEvents.erase(noteEvents.begin());
++            if (event.on) {
++                bool retrigger = !(legato and noteActive);
++                frequency = event.frequency;
++                velocity = event.vel;
++                noteLength = event.length;
++                noteStart = now;
++                noteReleased = false;
++                noteActive = true;
++                if (retrigger) {
++                    phase = 0;
++                    samplePosition = 0;
++                }
++                if (envelope)
++                    envelope->trigger(event.vel, now, event.length);
++                for (auto mod : modulators) {
++                    if (auto env = dynamic_cast<PDSynthEnvelope_32 *>(mod))
++                        env->trigger(event.vel, now, event.length);
++                    else if (auto lfo = dynamic_cast<PDSynthLFO_32 *>(mod); lfo and lfo->reTrigger)
++                        lfo->startTime = now;
++                }
++            } else if (noteActive) {
++                noteReleased = true;
++                if (envelope)
++                    envelope->noteOff(now);
++                for (auto mod : modulators)
++                    if (auto env = dynamic_cast<PDSynthEnvelope_32 *>(mod))
++                        env->noteOff(now);
++            }
++        }
++        if (!noteActive) {
++            left[i] = right[i] = 0;
++            continue;
++        }
++        if (!envelope and !noteReleased and noteLength >= 0 and (int32) (now - noteStart) >= noteLength)
++            noteReleased = true;
++        float amplitude = envelope ? envelope->level(now) : (noteReleased ? 0.0f : 1.0f);
++        if (envelope ? !envelope->active : noteReleased) {
++            endNote();
++            left[i] = right[i] = 0;
++            continue;
++        }
++        float freq = frequency * transposeFactor;
++        float out = 0, outR = NAN;
++        if (sample and waveTableColumns > 0) {
++            int cell = 1 << waveTableLog2size;
++            auto &pcm = sample->pcm;
++            float x = params[0] * (float) (waveTableColumns - 1), y = params[1] * (float) max(0, waveTableRows - 1);
++            auto readCell = [&](int column, int row) {
++                size_t start = (size_t) (row * waveTableColumns + column) * cell;
++                float pos = (float) phase * (float) cell;
++                int index = (int) pos;
++                float frac = pos - (float) index;
++                auto at = [&](int j) { size_t k = start + (j % cell); return k < pcm.size() ? (float) pcm[k] : 0.0f; };
++                return (at(index) * (1 - frac) + at(index + 1) * frac) / 32768.0f;
++            };
++            int x0 = (int) x, y0 = (int) y;
++            int x1 = min(x0 + 1, waveTableColumns - 1), y1 = min(y0 + 1, max(0, waveTableRows - 1));
++            float fx = x - (float) x0, fy = y - (float) y0;
++            float top = readCell(x0, y0) * (1 - fx) + readCell(x1, y0) * fx;
++            float bottom = readCell(x0, y1) * (1 - fx) + readCell(x1, y1) * fx;
++            out = top * (1 - fy) + bottom * fy;
++            phase += freq / AUDIO_SAMPLING_RATE;
++            phase -= floor(phase);
++        } else if (sample) {
++            int frames = sample->frames();
++            if (!noteReleased and sampleSustainEnd > sampleSustainStart and samplePosition >= sampleSustainEnd)
++                samplePosition -= sampleSustainEnd - sampleSustainStart;
++            if (samplePosition >= frames) {
++                endNote();
++                left[i] = right[i] = 0;
++                continue;
++            }
++            auto index = (size_t) samplePosition * sample->channels;
++            out = sample->pcm[index] / 32768.0f;
++            outR = sample->pcm[index + sample->channels - 1] / 32768.0f;
++            samplePosition += freq / NOTE_C4_FREQUENCY * (float) sample->sampleRate / AUDIO_SAMPLING_RATE;
++        } else {
++            auto f = (float) phase;
++            switch (waveform) {
++                case SoundWaveform::Square: out = f < (params[0] > 0 ? params[0] : 0.5f) ? 1.0f : -1.0f; break;
++                case SoundWaveform::Triangle: out = f < 0.5f ? 4 * f - 1 : 3 - 4 * f; break;
++                case SoundWaveform::Sine: out = sinf(2 * (float) numbers::pi * f); break;
++                case SoundWaveform::Noise: out = (float) xorshift(noiseState) / 2147483648.0f - 1; break;
++                case SoundWaveform::Sawtooth: out = 2 * f - 1; break;
++                case SoundWaveform::POPhase: { // Phase distortion
++                    float knee = 0.5f - 0.49f * params[0];
++                    float warped = f < knee ? f * 0.5f / knee : 0.5f + (f - knee) * 0.5f / (1 - knee);
++                    out = -cosf(2 * (float) numbers::pi * warped);
++                    break;
++                }
++                case SoundWaveform::PODigital: { // Quantized sine
++                    float levels = 2 + (1 - params[0]) * 30;
++                    out = roundf(sinf(2 * (float) numbers::pi * f) * levels) / levels;
++                    break;
++                }
++                case SoundWaveform::POVosim: { // Decaying formant bursts
++                    float formant = 1 + params[0] * 7;
++                    out = sinf(2 * (float) numbers::pi * f * formant) * (1 - f);
++                    break;
++                }
++            }
++            phase += freq / AUDIO_SAMPLING_RATE;
++            phase -= floor(phase);
++        }
++        float gain = amplitude * velocity * ampMod * 32767;
++        left[i] = (int16) clamp(out * gain, -32768.0f, 32767.0f);
++        right[i] = isnan(outR) ? left[i] : (int16) clamp(outR * gain, -32768.0f, 32767.0f);
++    }
++}
++
++void PDSynth_32::endNote() {
++    noteActive = false;
++    if (envelope)
++        envelope->active = false;
++    if (noteEvents.empty()) {
++        playing = false;
++        cranked.audio.pendingCallbacks.emplace_back(this, 0);
++    }
++}
++
++void PDSynthInstrument_32::addVoice(Synth synth, float rangeStart, float rangeEnd, float transpose) {
++    eraseByEquivalentKey(cranked.audio.mainChannel->sources, synth);
++    for (auto &channel : cranked.audio.channels)
++        eraseByEquivalentKey(channel->sources, synth);
++    synth->instrumentStartFrequency = rangeStart;
++    synth->instrumentEndFrequency = rangeEnd;
++    synth->instrumentTranspose = transpose;
++    voices.emplace(synth);
++    voiceOrder.emplace_back(synth);
++    playing = true;
++}
++
++Synth PDSynthInstrument_32::playNote(float note, float vel, int lengthSamples, uint32 when) {
++    Synth chosen{}, stolen{};
++    for (auto &voice : voiceOrder) {
++        float start = voice->instrumentStartFrequency, end = voice->instrumentEndFrequency;
++        if ((start != 0 or end != 0) and (note < start or note > max(start, end)))
++            continue;
++        if (!voice->playing) {
++            chosen = voice.get();
++            break;
++        }
++        if (!stolen or voice->noteStart < stolen->noteStart)
++            stolen = voice.get();
++    }
++    if (!chosen)
++        chosen = stolen;
++    if (!chosen)
++        return nullptr;
++    float bent = note + transposeHalfSteps + pitchBend * pitchBendRangeHalfSteps;
++    chosen->playNote(noteToFrequency(bent), vel, lengthSamples, when);
++    voiceNotes[chosen] = note;
++    return chosen;
++}
++
++void PDSynthInstrument_32::noteOff(float note, uint32 when) {
++    for (auto &[voice, playingNote] : voiceNotes)
++        if (playingNote == note and voice->playing)
++            voice->noteOff(when);
++}
++
++void PDSynthInstrument_32::allNotesOff(uint32 when) {
++    for (auto &voice : voiceOrder)
++        if (voice->playing)
++            voice->noteOff(when);
++}
++
++int PDSynthInstrument_32::activeVoiceCount() {
++    int count = 0;
++    for (auto &voice : voiceOrder)
++        count += voice->playing;
++    return count;
++}
++
++void PDSynthInstrument_32::sampleAudio(int16 *left, int16 *right, int length) {
++    vector<int32> mixL(length), mixR(length);
++    vector<int16> voiceL(length), voiceR(length);
++    for (auto &voice : voiceOrder) {
++        if (!voice->playing)
++            continue;
++        voice->sampleAudio(voiceL.data(), voiceR.data(), length);
++        for (int i = 0; i < length; i++) {
++            mixL[i] += (int32) ((float) voiceL[i] * voice->leftVolume);
++            mixR[i] += (int32) ((float) voiceR[i] * voice->rightVolume);
++        }
++    }
++    for (int i = 0; i < length; i++) {
++        left[i] = (int16) clamp(mixL[i], -32768, 32767);
++        right[i] = (int16) clamp(mixR[i], -32768, 32767);
++    }
++}
++
++void ControlSignal_32::update(double step) {
++    if (events.empty())
++        return;
++    auto next = events.upper_bound((int32) floor(step));
++    if (next == events.begin()) {
++        value = next->second.value;
++        return;
++    }
++    auto previous = prev(next);
++    value = previous->second.value;
++    if (next != events.end() and next->second.interpolate) {
++        auto t = (float) ((step - previous->first) / (next->first - previous->first));
++        value += (next->second.value - value) * t;
++    }
++}
++
++void SequenceTrack_32::addNote(uint32 step, uint32 length, float note, float velocity) {
++    auto it = upper_bound(notes.begin(), notes.end(), step, [](uint32 s, const Note &n) { return s < n.step; });
++    notes.insert(it, Note{step, length, note, velocity});
++}
++
++void SequenceTrack_32::removeNote(uint32 step, float note) {
++    erase_if(notes, [&](const Note &n) { return n.step == step and n.note == note; });
++}
++
++uint32 SequenceTrack_32::getLength() const {
++    uint32 length = 0;
++    for (auto &note : notes)
++        length = max(length, note.step + note.length);
++    return length;
++}
++
++int SequenceTrack_32::getPolyphony() const {
++    vector<pair<uint32, int>> edges;
++    for (auto &note : notes) {
++        edges.emplace_back(note.step + note.length, -1);
++        edges.emplace_back(note.step, 1);
++    }
++    sort(edges.begin(), edges.end());
++    int current = 0, maximum = 0;
++    for (auto &[step, delta] : edges)
++        maximum = max(maximum, current += delta);
++    return maximum;
++}
++
++ControlSignal SequenceTrack_32::getSignalForController(int controller, bool create) {
++    for (auto &signal : controlSignals)
++        if (signal->controllerNumber == controller)
++            return signal.get();
++    if (!create)
++        return nullptr;
++    auto signal = cranked.heap.construct<ControlSignal_32>(cranked);
++    signal->controllerNumber = controller;
++    controlSignals.emplace_back(signal);
++    return signal;
++}
++
++uint32 SoundSequence_32::getLength() const {
++    uint32 length = 0;
++    for (auto &track : tracks)
++        if (track)
++            length = max(length, track->getLength());
++    return length;
++}
++
++void SoundSequence_32::play() {
++    playing = true;
++    currentLoop = 0;
++}
++
++void SoundSequence_32::allNotesOff() {
++    for (auto &track : tracks)
++        if (track and track->instrument)
++            track->instrument->allNotesOff(0);
++}
++
++void SoundSequence_32::stopPlayback() {
++    playing = false;
++    allNotesOff();
++}
++
++void SoundSequence_32::advance(uint32 start, int length) {
++    if (tempo <= 0)
++        return;
++    double from = position, to = position + tempo * length / AUDIO_SAMPLING_RATE, elapsed = 0;
++    uint32 end = loopEnd > 0 ? loopEnd : getLength();
++    while (from < to) {
++        double segmentEnd = min(to, (double) end);
++        for (auto &track : tracks) {
++            if (!track)
++                continue;
++            for (auto &signal : track->controlSignals)
++                signal->update(from);
++            if (track->muted or !track->instrument)
++                continue;
++            auto first = (uint32) ceil(from);
++            auto it = lower_bound(track->notes.begin(), track->notes.end(), first, [](const SequenceTrack_32::Note &n, uint32 s) { return n.step < s; });
++            for (; it != track->notes.end() and it->step < segmentEnd; ++it) {
++                auto when = start + (uint32) ((elapsed + it->step - from) / tempo * AUDIO_SAMPLING_RATE);
++                auto noteLength = (int) (it->length / tempo * AUDIO_SAMPLING_RATE);
++                track->instrument->playNote(it->note, it->velocity, noteLength, when);
++            }
++        }
++        elapsed += segmentEnd - from;
++        from = segmentEnd;
++        if (from >= end) {
++            if (loopsSet and (loops == 0 or ++currentLoop < loops)) {
++                from = loopStart;
++                to = from + (to - segmentEnd);
++                if (end <= (uint32) loopStart)
++                    break;
++            } else {
++                playing = false;
++                from = end;
++                cranked.audio.pendingCallbacks.emplace_back(this, 0);
++                break;
++            }
++        }
++    }
++    position = from;
++}
++
++void SoundSequence_32::loadMIDI(const vector<uint8> &data) {
++    auto read32 = [&](size_t i) { return (uint32) data.at(i) << 24 | (uint32) data.at(i + 1) << 16 | (uint32) data.at(i + 2) << 8 | data.at(i + 3); };
++    if (data.size() < 14 or memcmp(data.data(), "MThd", 4) != 0)
++        throw CrankedError("Invalid MIDI file");
++    int division = data[12] << 8 | data[13];
++    if (division & 0x8000)
++        throw CrankedError("SMPTE MIDI timing not supported");
++    uint32 usPerQuarter = 500000;
++    bool tempoSet{};
++    tracks.clear();
++    auto trackFor = [&](int channel) {
++        if (tracks.size() <= (size_t) channel)
++            tracks.resize(channel + 1);
++        if (!tracks[channel])
++            tracks[channel] = cranked.heap.construct<SequenceTrack_32>(cranked);
++        return tracks[channel].get();
++    };
++    size_t index = 8 + read32(4);
++    while (index + 8 <= data.size()) {
++        uint32 chunkLength = read32(index + 4);
++        size_t i = index + 8, end = min(data.size(), i + chunkLength);
++        bool isTrack = memcmp(&data[index], "MTrk", 4) == 0;
++        index = i + chunkLength;
++        if (!isTrack)
++            continue;
++        uint32 tick = 0;
++        uint8 status = 0;
++        map<pair<int, int>, pair<uint32, float>> held; // (channel, note) -> (start, velocity)
++        auto readVar = [&] {
++            uint32 value = 0;
++            uint8 byte;
++            do {
++                byte = data.at(i++);
++                value = value << 7 | (byte & 0x7F);
++            } while (byte & 0x80);
++            return value;
++        };
++        while (i < end) {
++            tick += readVar();
++            if (data.at(i) & 0x80)
++                status = data[i++];
++            if (status == 0xFF) {
++                uint8 type = data.at(i++);
++                uint32 length = readVar();
++                if (type == 0x51 and length == 3 and !tempoSet) {
++                    usPerQuarter = data.at(i) << 16 | data.at(i + 1) << 8 | data.at(i + 2);
++                    tempoSet = true;
++                }
++                i += length;
++                continue;
++            }
++            if (status == 0xF0 or status == 0xF7) {
++                i += readVar();
++                continue;
++            }
++            int type = status & 0xF0, channel = status & 0x0F;
++            uint8 a = data.at(i++), b = (type == 0xC0 or type == 0xD0) ? 0 : data.at(i++);
++            if (type == 0x90 and b > 0)
++                held[{channel, a}] = {tick, (float) b / 127};
++            else if (type == 0x80 or type == 0x90) {
++                if (auto it = held.find({channel, a}); it != held.end()) {
++                    trackFor(channel)->addNote(it->second.first, max(1u, tick - it->second.first), a, it->second.second);
++                    held.erase(it);
++                }
++            } else if (type == 0xB0)
++                trackFor(channel)->getSignalForController(a, true)->events.insert({(int32) tick, {(float) b / 127, false}});
++        }
++    }
++    tempo = (float) division * 1000000.0f / (float) usPerQuarter;
++    position = 0;
++}
++
++bool TwoPoleFilter_32::process(int32 *left, int32 *right, int length, bool active) {
++    float freq = clamp(frequency + (frequencyModulator ? frequencyModulator->getValue() : 0), 10.0f, AUDIO_SAMPLING_RATE * 0.49f);
++    float res = clamp(resonance + (resonanceModulator ? resonanceModulator->getValue() : 0), 0.0f, 0.99f);
++    // RBJ cookbook biquad, resonance mapped to Q
++    float w0 = 2 * (float) numbers::pi * freq / AUDIO_SAMPLING_RATE, cosw = cosf(w0), q = 0.707f / (1 - res);
++    float alpha = sinf(w0) / (2 * q), A = powf(10, gain / 40);
++    float b0, b1, b2, a0, a1, a2;
++    switch (type) {
++        case TwoPoleFilterType::LowPass: b0 = (1 - cosw) / 2, b1 = 1 - cosw, b2 = b0, a0 = 1 + alpha, a1 = -2 * cosw, a2 = 1 - alpha; break;
++        case TwoPoleFilterType::HighPass: b0 = (1 + cosw) / 2, b1 = -(1 + cosw), b2 = b0, a0 = 1 + alpha, a1 = -2 * cosw, a2 = 1 - alpha; break;
++        case TwoPoleFilterType::BandPass: b0 = alpha, b1 = 0, b2 = -alpha, a0 = 1 + alpha, a1 = -2 * cosw, a2 = 1 - alpha; break;
++        case TwoPoleFilterType::Notch: b0 = 1, b1 = -2 * cosw, b2 = 1, a0 = 1 + alpha, a1 = -2 * cosw, a2 = 1 - alpha; break;
++        case TwoPoleFilterType::PEQ: b0 = 1 + alpha * A, b1 = -2 * cosw, b2 = 1 - alpha * A, a0 = 1 + alpha / A, a1 = -2 * cosw, a2 = 1 - alpha / A; break;
++        case TwoPoleFilterType::LowShelf: {
++            float s = 2 * sqrtf(A) * alpha;
++            b0 = A * ((A + 1) - (A - 1) * cosw + s), b1 = 2 * A * ((A - 1) - (A + 1) * cosw), b2 = A * ((A + 1) - (A - 1) * cosw - s);
++            a0 = (A + 1) + (A - 1) * cosw + s, a1 = -2 * ((A - 1) + (A + 1) * cosw), a2 = (A + 1) + (A - 1) * cosw - s;
++            break;
++        }
++        default: {
++            float s = 2 * sqrtf(A) * alpha;
++            b0 = A * ((A + 1) + (A - 1) * cosw + s), b1 = -2 * A * ((A - 1) + (A + 1) * cosw), b2 = A * ((A + 1) + (A - 1) * cosw - s);
++            a0 = (A + 1) - (A - 1) * cosw + s, a1 = 2 * ((A - 1) - (A + 1) * cosw), a2 = (A + 1) - (A - 1) * cosw - s;
++            break;
++        }
++    }
++    int32 *buffers[]{left, right};
++    for (int c = 0; c < 2; c++) {
++        auto &[x1, x2, y1, y2] = state[c];
++        for (int i = 0; i < length; i++) {
++            float x = (float) buffers[c][i];
++            float y = (b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2) / a0;
++            x2 = x1, x1 = x, y2 = y1, y1 = y;
++            buffers[c][i] = (int32) y;
++        }
++    }
++    return true;
++}
++
++bool OnePoleFilter_32::process(int32 *left, int32 *right, int length, bool active) {
++    // Negative values low-pass, positive values high-pass
++    float p = clamp(cutoffFrequency + (cutoffFrequencyModulator ? cutoffFrequencyModulator->getValue() : 0), -1.0f, 1.0f);
++    float alpha = p < 0 ? 1 + p : 1 - p;
++    int32 *buffers[]{left, right};
++    for (int c = 0; c < 2; c++)
++        for (int i = 0; i < length; i++) {
++            float x = (float) buffers[c][i];
++            state[c] += alpha * (x - state[c]);
++            buffers[c][i] = (int32) (p < 0 ? state[c] : x - state[c]);
++        }
++    return true;
++}
++
++bool BitCrusher_32::process(int32 *left, int32 *right, int length, bool active) {
++    float crush = clamp(amount + (amountModulator ? amountModulator->getValue() : 0), 0.0f, 1.0f);
++    float under = clamp(undersampling + (undersamplingModulator ? undersamplingModulator->getValue() : 0), 0.0f, 1.0f);
++    int shift = (int) (crush * 15);
++    int hold = 1 + (int) (under * 31);
++    for (int i = 0; i < length; i++) {
++        if (holdCounter++ % hold == 0) {
++            held[0] = left[i] >> shift << shift;
++            held[1] = right[i] >> shift << shift;
++        }
++        left[i] = held[0];
++        right[i] = held[1];
++    }
++    return true;
++}
++
++bool RingModulator_32::process(int32 *left, int32 *right, int length, bool active) {
++    float freq = frequency + (frequencyModulator ? frequencyModulator->getValue() : 0);
++    for (int i = 0; i < length; i++) {
++        auto mod = (float) sin(2 * numbers::pi * phase);
++        left[i] = (int32) ((float) left[i] * mod);
++        right[i] = (int32) ((float) right[i] * mod);
++        phase += freq / AUDIO_SAMPLING_RATE;
++        phase -= floor(phase);
++    }
++    return true;
++}
++
++bool Overdrive_32::process(int32 *left, int32 *right, int length, bool active) {
++    float lim = max(0.001f, limit + (limitModulator ? limitModulator->getValue() : 0));
++    float off = offset + (offsetModulator ? offsetModulator->getValue() : 0);
++    for (int i = 0; i < length; i++)
++        for (int32 *sample : {&left[i], &right[i]}) {
++            float x = (float) *sample / 32768 * gain + off;
++            *sample = (int32) (lim * tanhf(x / lim) * 32768);
++        }
++    return true;
++}
++
++bool DelayLine_32::process(int32 *left, int32 *right, int length, bool active) {
++    int size = frames();
++    if (size <= 0)
++        return false;
++    int channels = stereo ? 2 : 1;
++    for (int i = 0; i < length; i++) {
++        size_t index = writeIndex * channels;
++        int32 delayedL = data[index], delayedR = data[index + channels - 1];
++        data[index] = (int32) ((float) left[i] + (float) delayedL * feedback);
++        if (stereo)
++            data[index + 1] = (int32) ((float) right[i] + (float) delayedR * feedback);
++        else
++            data[index] = (int32) ((float) (left[i] + right[i]) / 2 + (float) delayedL * feedback);
++        left[i] = delayedL;
++        right[i] = delayedR;
++        writeIndex = (writeIndex + 1) % size;
++    }
++    return true;
++}
++
++void DelayLineTap_32::sampleAudio(int16 *left, int16 *right, int length) {
++    int size = delayLine->frames();
++    int channels = delayLine->stereo ? 2 : 1;
++    int delay = clamp(delayFrames + (delayModulator ? (int) (delayModulator->getValue() * (float) size) : 0), 1, max(1, size));
++    for (int i = 0; i < length; i++) {
++        if (size <= 0) {
++            left[i] = right[i] = 0;
++            continue;
++        }
++        size_t frame = ((delayLine->writeIndex + size - delay + i) % size) * channels;
++        auto l = (int16) clamp(delayLine->data[frame], -32768, 32767), r = (int16) clamp(delayLine->data[frame + channels - 1], -32768, 32767);
++        left[i] = channelsFlipped ? r : l;
++        right[i] = channelsFlipped ? l : r;
++    }
++}
++
++void CustomSoundSource_32::sampleAudio(int16 *left, int16 *right, int length) {
++    auto buffer = (int16 *) cranked.heap.allocate(length * 2 * sizeof(int16)); // Must be in emulated memory
++    memset(buffer, 0, length * 2 * sizeof(int16));
++    auto result = cranked.nativeEngine.invokeEmulatedFunction<int32, ArgType::int32_t, ArgType::ptr_t, ArgType::ptr_t, ArgType::ptr_t, ArgType::int32_t>
++            (func, userdata, buffer, stereo ? buffer + length : nullptr, length);
++    memcpy(left, buffer, length * sizeof(int16));
++    memcpy(right, stereo ? buffer + length : buffer, length * sizeof(int16));
++    cranked.heap.free(buffer);
++    if (!result) {
++        memset(left, 0, length * sizeof(int16));
++        memset(right, 0, length * sizeof(int16));
++    }
++}
++
++bool CustomSoundEffect_32::process(int32 *left, int32 *right, int length, bool active) {
++    auto buffer = (int32 *) cranked.heap.allocate(length * 2 * sizeof(int32));
++    memcpy(buffer, left, length * sizeof(int32));
++    memcpy(buffer + length, right, length * sizeof(int32));
++    auto result = cranked.nativeEngine.invokeEmulatedFunction<int32, ArgType::int32_t, ArgType::ptr_t, ArgType::ptr_t, ArgType::ptr_t, ArgType::int32_t, ArgType::int32_t>
++            (func, (void *) this, buffer, buffer + length, length, (int32) active);
++    if (result) {
++        memcpy(left, buffer, length * sizeof(int32));
++        memcpy(right, buffer + length, length * sizeof(int32));
++    }
++    cranked.heap.free(buffer);
++    return result;
++}
++
++void AudioSample_32::decode() {
++    vector<uint8> file(16 + data.size()); // Reuse the PDA decoder
++    memcpy(file.data(), "Playdate AUD", 12);
++    uint32 header = (sampleRate & 0xFFFFFF) | (uint32) soundFormat << 24;
++    memcpy(file.data() + 12, &header, 4);
++    memcpy(file.data() + 16, data.data(), data.size());
++    pcm = Rom::readAudio(file.data(), file.size()).samples;
++    channels = soundFormatIsStereo(soundFormat) ? 2 : 1;
++}
+diff --git a/core/Audio.hpp b/core/Audio.hpp
+index 9ebd051..2fb684c 100644
+--- a/core/Audio.hpp
++++ b/core/Audio.hpp
+@@ -60,6 +60,7 @@ namespace cranked {
+         bool playing{};
+         cref_t completionCallback{};
+         cref_t completionCallbackUserdata{};
++        int luaCompletionCallback{}, luaCompletionArg{}; // Lua registry refs, 0 if unset
+     };
+ 
+     struct AudioSample_32 : NativeResource {
+@@ -68,6 +69,15 @@ namespace cranked {
+         vheap_vector<uint8> data;
+         uint32 sampleRate{};
+         SoundFormat soundFormat{};
++        vector<int16> pcm{}; // Decoded, interleaved if stereo
++        int channels = 1;
++        bool rawBuffer{}; // Data is written by native code, so decode before playing
++
++        /// Decodes `data` into `pcm` according to the format
++        void decode();
++
++        [[nodiscard]] int frames() const { return (int) pcm.size() / channels; }
++        [[nodiscard]] float length() const { return sampleRate ? (float) frames() / sampleRate : 0; }
+     };
+ 
+     struct SoundEffect_32 : NativeResource {
+@@ -89,6 +99,9 @@ namespace cranked {
+         PDSynthSignalValue_32(Cranked &cranked, ResourceType type, void *address);
+ 
+         ~PDSynthSignalValue_32() override;
++
++        /// Current modulation value
++        virtual float getValue() { return 0; }
+     };
+ 
+     struct SoundChannel_32 : NativeResource {
+@@ -97,7 +110,7 @@ namespace cranked {
+         unordered_resource_set<SoundSource> sources{};
+         unordered_resource_set<SoundEffect> effects{};
+         float volume = 1.0f;
+-        float pan = 0.5f;
++        float pan{}; // -1 to 1
+         SynthSignalValueRef volumeModulator{};
+         SynthSignalValueRef panModulator{};
+         const SoundChannelSignalRef wetSignal;
+@@ -116,7 +129,6 @@ namespace cranked {
+ 
+         AudioPlayerBase(const AudioPlayerBase &other, ResourceType type, void *address);
+ 
+-        int sampleOffset{};
+         float rate = 1.0f;
+         bool paused{};
+         int repeat{};
+@@ -124,22 +136,36 @@ namespace cranked {
+         int loopStart{}, loopEnd{};
+         cref_t loopCallback{};
+         cref_t loopCallbackUserdata{};
++        int luaLoopCallback{}, luaLoopArg{};
+         SynthSignalValueRef rateModulator{};
++        double position{}; // In sample frames
++        uint32 startTime{}; // Sound time at which playback begins
++
++        /// Renders from `sample` honoring rate, repeat and loop range (in sample frames), queueing loop/finish events
++        void render(AudioSample_32 *sample, int16 *left, int16 *right, int length);
+     };
+ 
+     struct FilePlayer_32 : AudioPlayerBase {
+         explicit FilePlayer_32(Cranked &cranked);
+ 
+-        void sampleAudio(int16 *left, int16 *right, int length) override {
+-            // Todo
+-        }
++        void sampleAudio(int16 *left, int16 *right, int length) override;
+ 
++        AudioSampleRef sample{};
+         FileRef file{};
+         bool stopOnUnderrun{};
+         bool underran{};
+         float leftFadeTarget{}, rightFadeTarget{};
+         float leftFadeSpeed{}, rightFadeSpeed{};
+         cref_t volumeFadeCallback{};
++        cref_t volumeFadeUserdata{};
++        int luaFadeCallback{}, luaFadeArg{};
++
++        /// Checks for a .pda or .mp3 file, returns false if missing. Decoding is deferred until needed.
++        bool load(const string &path);
++        /// Decodes the file on first use (Keeps unplayed files out of memory), null on failure
++        AudioSample_32 *getSample();
++
++        string path{};
+     };
+ 
+     struct SamplePlayer_32 : AudioPlayerBase {
+@@ -147,9 +173,7 @@ namespace cranked {
+ 
+         SamplePlayer copy();
+ 
+-        void sampleAudio(int16 *left, int16 *right, int length) override {
+-            // Todo
+-        }
++        void sampleAudio(int16 *left, int16 *right, int length) override;
+ 
+         AudioSampleRef sample{};
+         float oneShotLeftVolume{}, oneShotRightVolume{};
+@@ -173,7 +197,7 @@ namespace cranked {
+         // virtual void handleNoteOff(bool stopped, int32_t offset) = 0; // Todo: Offset in frame?
+ 
+         float offset{};
+-        float scale{};
++        float scale = 1.0f;
+     };
+ 
+     struct PDSynthLFO_32 : PDSynthSignal_32 {
+@@ -187,7 +211,10 @@ namespace cranked {
+         //
+         // void handleNoteOff(bool stopped, int32_t offset) override {}
+ 
++        float getValue() override;
++
+         LFOType type;
++        uint32 startTime{};
+         float rate{};
+         float phase{};
+         float startPhase{};
+@@ -205,7 +232,20 @@ namespace cranked {
+     struct PDSynthEnvelope_32 : PDSynthSignal_32 {
+         explicit PDSynthEnvelope_32(Cranked &cranked, float attack = 0, float decay = 0, float sustain = 0, float release = 0);
+ 
++        /// Envelope level (0 to 1) at the given sound time, sets `active` to false after release finishes
++        float level(uint32 time);
++        float stageLevel(uint32 time) const; // Attack, decay and sustain level
++        float getValue() override;
++        void trigger(float vel, uint32 time, int lengthSamples = -1);
++        void noteOff(uint32 time);
++
+         float attack, decay, sustain, release;
++        bool active{};
++        uint32 noteOnTime{}, releaseTime{};
++        bool released{};
++        float velocity = 1.0f;
++        float releaseLevel{};
++        int lengthSamples = -1;
+         float curvature{};
+         float velocitySensitivity{};
+         float rateScaling{};
+@@ -218,15 +258,31 @@ namespace cranked {
+         bool on;
+         float frequency;
+         float vel;
+-        int length;
++        int length; // Samples, -1 for indefinite
+     };
+ 
+     struct PDSynth_32 : SoundSource_32 {
+         explicit PDSynth_32(Cranked &cranked);
+ 
+-        void sampleAudio(int16 *left, int16 *right, int length) override {
+-            // Todo
+-        }
++        void sampleAudio(int16 *left, int16 *right, int length) override;
++
++        /// Schedules a note at absolute sound time `when` (0 or past means now)
++        void playNote(float frequency, float vel, int lengthSamples, uint32 when);
++        void noteOff(uint32 when);
++        void stop();
++        Synth copy();
++
++        void endNote();
++
++        bool noteActive{}, noteReleased{};
++        float frequency{}, velocity = 1.0f;
++        int noteLength = -1;
++        uint32 noteStart{};
++        double samplePosition{};
++        double phase{};
++        uint32 noiseState = 0x12345678;
++        float lastNoise{};
++        bool legato{};
+ 
+         SoundWaveform waveform{};
+         bool generatorStereo{};
+@@ -261,6 +317,11 @@ namespace cranked {
+ 
+         explicit ControlSignal_32(Cranked &cranked);
+ 
++        float getValue() override { return value * scale + offset; }
++        /// Updates `value` for the given (fractional) step
++        void update(double step);
++
++        float value{};
+         multimap<int32, Event> events{};
+         int controllerNumber{};
+     };
+@@ -268,14 +329,17 @@ namespace cranked {
+     struct PDSynthInstrument_32 : SoundSource_32 {
+         explicit PDSynthInstrument_32(Cranked &cranked);
+ 
+-        void sampleAudio(int16 *left, int16 *right, int length) override {
+-            // Todo
+-        }
++        void sampleAudio(int16 *left, int16 *right, int length) override;
++
++        /// MIDI note based, applies transpose and pitch bend. Returns the voice used.
++        Synth playNote(float note, float vel, int lengthSamples, uint32 when);
++        void noteOff(float note, uint32 when);
++        void allNotesOff(uint32 when);
++        int activeVoiceCount();
++        void addVoice(Synth synth, float rangeStart, float rangeEnd, float transpose);
+ 
+-//    void playNote(float frequency, float vel, float length, uint32 when);
+-//    void setNoteOff(float frequency, uint32 when);
+-//    void setAllNotesOff(uint32 when);
+-//    int countVoicesPlaying();
++        vector<SynthRef> voiceOrder{};
++        unordered_map<Synth, float> voiceNotes{}; // Note currently assigned to each voice
+ 
+         unordered_resource_set<Synth> voices{};
+         float pitchBend{};
+@@ -284,23 +348,43 @@ namespace cranked {
+     };
+ 
+     struct SequenceTrack_32 : SoundSource_32 {
++        struct Note {
++            uint32 step, length;
++            float note, velocity;
++        };
++
+         explicit SequenceTrack_32(Cranked &cranked);
+ 
+-        void sampleAudio(int16 *left, int16 *right, int length) override {
+-            // Todo
+-        }
++        void sampleAudio(int16 *left, int16 *right, int length) override {}
++
++        void addNote(uint32 step, uint32 length, float note, float velocity);
++        void removeNote(uint32 step, float note);
++        uint32 getLength() const;
++        int getPolyphony() const;
++        ControlSignal getSignalForController(int controller, bool create);
+ 
+         SynthInstrumentRef instrument{};
+         bool muted{};
++        vector<Note> notes{}; // Sorted by step
++        vector<ControlSignalRef> controlSignals{};
+     };
+ 
+     struct SoundSequence_32 : SoundSource_32 {
+         explicit SoundSequence_32(Cranked &cranked);
+ 
+-        void sampleAudio(int16 *left, int16 *right, int length) override {
+-            // Todo
+-        }
++        void sampleAudio(int16 *left, int16 *right, int length) override {}
+ 
++        /// Advances playback by `length` samples starting at sound time `start`, scheduling notes
++        void advance(uint32 start, int length);
++        void play();
++        void stopPlayback();
++        void allNotesOff();
++        uint32 getLength() const;
++        void loadMIDI(const vector<uint8> &data);
++
++        vector<SequenceTrackRef> tracks{}; // Index 0 is track 1, may contain null
++        double position{}; // In steps
++        bool loopsSet{};
+         int time{};
+         float tempo{}; // Steps per second
+         int currentLoop{};
+@@ -311,9 +395,7 @@ namespace cranked {
+     struct TwoPoleFilter_32 : SoundEffect_32 {
+         explicit TwoPoleFilter_32(Cranked &cranked);
+ 
+-        bool process(int32 *left, int32 *right, int length, bool active) override {
+-            return false; // Todo
+-        }
++        bool process(int32 *left, int32 *right, int length, bool active) override;
+ 
+         TwoPoleFilterType type{};
+         float frequency{};
+@@ -321,61 +403,59 @@ namespace cranked {
+         float gain{};
+         float resonance{};
+         SynthSignalValueRef resonanceModulator{};
++        float state[2][4]{}; // Per channel x1, x2, y1, y2
+     };
+ 
+     struct OnePoleFilter_32 : SoundEffect_32 {
+         explicit OnePoleFilter_32(Cranked &cranked);
+ 
+-        bool process(int32 *left, int32 *right, int length, bool active) override {
+-            return false; // Todo
+-        }
++        bool process(int32 *left, int32 *right, int length, bool active) override;
+ 
+         float cutoffFrequency{};
+         SynthSignalValueRef cutoffFrequencyModulator{};
++        float state[2]{};
+     };
+ 
+     struct BitCrusher_32 : SoundEffect_32 {
+         explicit BitCrusher_32(Cranked &cranked);
+ 
+-        bool process(int32 *left, int32 *right, int length, bool active) override {
+-            return false; // Todo
+-        }
++        bool process(int32 *left, int32 *right, int length, bool active) override;
+ 
+         float amount{};
+         SynthSignalValueRef amountModulator{};
+         float undersampling{};
+         SynthSignalValueRef undersamplingModulator{};
++        int holdCounter{};
++        int32 held[2]{};
+     };
+ 
+     struct RingModulator_32 : SoundEffect_32 {
+         explicit RingModulator_32(Cranked &cranked);
+ 
+-        bool process(int32 *left, int32 *right, int length, bool active) override {
+-            return false; // Todo
+-        }
++        bool process(int32 *left, int32 *right, int length, bool active) override;
+ 
+         float frequency{};
+         SynthSignalValueRef frequencyModulator{};
++        double phase{};
+     };
+ 
+     struct DelayLine_32 : SoundEffect_32 {
+         explicit DelayLine_32(Cranked &cranked, int length, bool stereo);
+ 
+-        bool process(int32 *left, int32 *right, int length, bool active) override {
+-            return false; // Todo
+-        }
++        bool process(int32 *left, int32 *right, int length, bool active) override;
+ 
+         const bool stereo;
+         vector<int32> data;
+         float feedback{};
++        size_t writeIndex{}; // In frames
++
++        [[nodiscard]] int frames() const { return (int) data.size() / (stereo ? 2 : 1); }
+     };
+ 
+     struct DelayLineTap_32 : SoundSource_32 {
+         explicit DelayLineTap_32(Cranked &cranked, DelayLine delayLine, int delay);
+ 
+-        void sampleAudio(int16 *left, int16 *right, int length) override {
+-            // Todo
+-        }
++        void sampleAudio(int16 *left, int16 *right, int length) override;
+ 
+         DelayLineRef delayLine;
+         int delayFrames{};
+@@ -386,12 +466,10 @@ namespace cranked {
+     struct Overdrive_32 : SoundEffect_32 {
+         explicit Overdrive_32(Cranked &cranked);
+ 
+-        bool process(int32 *left, int32 *right, int length, bool active) override {
+-            return false; // Todo
+-        }
++        bool process(int32 *left, int32 *right, int length, bool active) override;
+ 
+-        float gain{};
+-        float limit{};
++        float gain = 1.0f;
++        float limit = 1.0f;
+         SynthSignalValueRef limitModulator{};
+         float offset{};
+         SynthSignalValueRef offsetModulator{};
+@@ -400,9 +478,7 @@ namespace cranked {
+     struct CustomSoundSource_32 : SoundSource_32 {
+         CustomSoundSource_32(Cranked &cranked, cref_t func, void *userdata, bool stereo);
+ 
+-        void sampleAudio(int16 *left, int16 *right, int length) override {
+-            // Todo
+-        }
++        void sampleAudio(int16 *left, int16 *right, int length) override;
+ 
+         cref_t func;
+         void *userdata;
+@@ -412,9 +488,7 @@ namespace cranked {
+     struct CustomSoundEffect_32 : SoundEffect_32 {
+         CustomSoundEffect_32(Cranked &cranked, cref_t func, void *userdata);
+ 
+-        bool process(int32 *left, int32 *right, int length, bool active) override {
+-            return false; // Todo
+-        }
++        bool process(int32 *left, int32 *right, int length, bool active) override;
+ 
+         cref_t func;
+         void *userdata;
+@@ -458,7 +532,13 @@ namespace cranked {
+             return channel;
+         }
+ 
+-        AudioSample loadSample(const string &path);
++        /// Without `keepData`, only the decoded samples are kept (Not the raw data in emulated memory)
++        AudioSample loadSample(const string &path, bool keepData = true);
++
++        /// Calls queued loop/finish callbacks, outside of mixing
++        void dispatchCallbacks();
++
++        vector<pair<SoundSourceRef, int>> pendingCallbacks{}; // Source, kind (0 finish, 1 loop, 2 fade)
+ 
+         [[nodiscard]] SoundSource sourceFromDerived(void *derived) const {
+             if (auto it = sourceMappings.find(derived); it != sourceMappings.end())
+diff --git a/core/Cranked.cpp b/core/Cranked.cpp
+index abdad41..bf22fc3 100644
+--- a/core/Cranked.cpp
++++ b/core/Cranked.cpp
+@@ -97,6 +97,7 @@ void Cranked::update() {
+         menu.update();
+         networking.update();
+         graphics.update();
++        audio.dispatchCallbacks();
+ 
+         if (!menuOpen) {
+             // Call native input events
+diff --git a/core/Files.cpp b/core/Files.cpp
+index c6ba0f7..b996e0d 100644
+--- a/core/Files.cpp
++++ b/core/Files.cpp
+@@ -53,7 +53,7 @@ int Files::listFiles(string path, bool showHidden, vector<string> &files) {
+         exists = true;
+     }
+ 
+-    if (path.empty() or cranked.rom->findRomFile(path)) {
++    if (cranked.rom->isRomDirectory(path)) {
+         auto romFiles = cranked.rom->listRomFiles(path, false);
+         for (auto &file : romFiles) {
+             if (!showHidden and fs::path(file).filename().string().starts_with('.'))
+@@ -63,6 +63,7 @@ int Files::listFiles(string path, bool showHidden, vector<string> &files) {
+         exists = true;
+     }
+ 
++    sort(files.begin(), files.end()); // Directory iteration order is unspecified
+     return exists ? 0 : -1;
+ }
+ 
+@@ -70,7 +71,7 @@ bool Files::exists(string path) {
+     path = normalizePath(path);
+     if (fs::exists(romDataPath / path))
+         return true;
+-    return cranked.rom->findRomFile(path) != nullptr;
++    return cranked.rom->findRomFile(path) != nullptr or cranked.rom->isRomDirectory(path);
+ }
+ 
+ int Files::mkdir(string path) {
+@@ -136,16 +137,21 @@ int Files::stat(string path, FileStat_32 &stat) {
+     };
+     if (fs::exists(dataPath)) {
+         stat.isdir = is_directory(dataPath);
+-        stat.size = (uint32)file_size(dataPath);
++        stat.size = stat.isdir ? 0 : (uint32) file_size(dataPath);
+         setTime(to_time_t(last_write_time(dataPath)));
+         return 0;
+     }
+     if (romFile) {
+-        stat.isdir = false;
+-        stat.size = romFile->size;
++        stat.isdir = romFile->isDir;
++        stat.size = romFile->isDir ? 0 : romFile->size;
+         setTime(romFile->modTime);
+         return 0;
+     }
++    if (cranked.rom->isRomDirectory(path)) {
++        stat = {};
++        stat.isdir = true;
++        return 0;
++    }
+     return -1;
+ }
+ 
+@@ -229,26 +235,30 @@ int Files::flush(File file) {
+     return 0;
+ }
+ 
+-string Files::readline(File file) {
++optional<string> Files::readline(File file) {
+     if (!isFileOpen(file)) {
+         lastError = cranked.getEmulatedStringLiteral("File closed");
+-        return "";
++        return {};
+     }
+     string line;
+     line.reserve(64);
+-    while (true) {
++    for (bool first = true;; first = false) {
+         char value;
+         auto result = read(file, &value, 1);
+         if (result < 0)
+-            return "";
+-        if (result == 0)
++            return {};
++        if (result == 0) {
++            if (first)
++                return {};
+             break;
++        }
+         if (value == '\n')
+             break;
+         if (value == '\r') {
+             read(file, &value, 1); // Read presumed following '\n', ignoring all errors
+-        } else
+-            line += value;
++            break;
++        }
++        line += value;
+     }
+     return line;
+ }
+diff --git a/core/Files.hpp b/core/Files.hpp
+index a3a090e..a9b89de 100644
+--- a/core/Files.hpp
++++ b/core/Files.hpp
+@@ -45,7 +45,8 @@ namespace cranked {
+ 
+         int flush(File file);
+ 
+-        string readline(File file);
++        /// Returns nullopt at the end of the file (Empty lines are returned as empty strings)
++        optional<string> readline(File file);
+ 
+         int read(File file, void *buf, int len);
+ 
+diff --git a/core/Graphics.cpp b/core/Graphics.cpp
+index 8ae91e3..1c535ee 100644
+--- a/core/Graphics.cpp
++++ b/core/Graphics.cpp
+@@ -854,12 +854,14 @@ vector<GlyphInstance> Graphics::layoutText(int x, int y, string_view text, const
+                 else
+                     break;
+             }
++        }
++        if (!line.empty()) {
+             int adjust = align == TextAlign::Left ? 0 : align == TextAlign::Center ? line.back().bounds.pos.x - x : wrapX <= 0 ? 0 : wrapX - line.back().bounds.pos.x;
+             for (auto &[glyph, position, character] : line)
+                 glyphs.emplace_back(glyph, position + IntVec2{ adjust, 0 }, character);
+         }
+         currentX = x;
+-        currentY += currentFont->leading + ctx.textLeading + leadingAdjust;
++        currentY += (currentFont ? currentFont->leading : 0) + ctx.textLeading + leadingAdjust;
+         line.clear();
+     };
+ 
+@@ -884,10 +886,13 @@ vector<GlyphInstance> Graphics::layoutText(int x, int y, string_view text, const
+ 
+         FontGlyph glyph;
+         try {
+-            glyph = currentFont->pages.at((int)(c / 256))->glyphs.at((int)(c % 256));
++            auto &page = currentFont->pages.at((int)(c / 256));
++            glyph = page ? page->glyphs.at((int)(c % 256)) : nullptr;
+         } catch (out_of_range &) {
+             continue;
+         }
++        if (!glyph) // Character missing from font
++            continue;
+ 
+         int kerning = 0;
+         if (auto it = glyph->kerningTable.find((int)lastChar); it != glyph->kerningTable.end()) // Todo: Is this correct or backwards?
+@@ -1202,23 +1207,35 @@ Bitmap Graphics::transformBitmap(Bitmap bitmap, const Transform &transform) {
+ }
+ 
+ void Graphics::drawSampledBitmap(Bitmap image, int x, int y, int width, int height, float centerX, float centerY, float dxx, float dyx, float dxy, float dyy, float dx, float dy, float z, float tiltAngle, bool tile) {
+-    // Todo: How is this actually supposed to work? Take Z and tilt to apply perspective, apply affine, then texture?
++    // The destination is the image plane seen from distance `z` (in pixels), tilted about the x axis through the center point.
++    // Plane coordinates (u, v) in pixels are mapped to image pixels by the affine transform, with (dx, dy) normalized.
+     // Todo: Does not respect bitmap drawing modes
+-    Transform affine{ dxx, dxy, dx, dyy, dyx, dy };
++    float tilt = tiltAngle * (float) numbers::pi / 180, sinTilt = sinf(tilt), cosTilt = cosf(tilt);
++    float originX = centerX * (float) width, originY = centerY * (float) height;
++    float offsetX = dx * (float) image->width, offsetY = dy * (float) image->height;
+     for (int i = 0; i < height; i++) {
++        float screenY = (float) i + 0.5f - originY;
++        float depth = z * cosTilt + screenY * sinTilt;
++        if (depth <= 0) // Beyond the horizon
++            continue;
++        float v = screenY * z / depth;
++        float scale = (z + v * sinTilt) / z;
+         for (int j = 0; j < width; j++) {
+-            IntVec2 point{ j + x, i + y };
+-            IntVec2 srcPoint = affine * point;
++            float u = ((float) j + 0.5f - originX) * scale;
++            auto srcX = (int) floorf(dxx * u + dxy * v + offsetX);
++            auto srcY = (int) floorf(dyx * u + dyy * v + offsetY);
+             if (tile) {
+-                srcPoint.x = srcPoint.x % image->width;
+-                if (srcPoint.x < 0)
+-                    srcPoint.x += image->width;
+-                srcPoint.y = srcPoint.y % image->height;
+-                if (srcPoint.y < 0)
+-                    srcPoint.y += image->height;
+-            } else if (srcPoint.x < 0 or srcPoint.y < 0 or srcPoint.x >= image->width or srcPoint.y >= image->height)
++                srcX %= image->width;
++                if (srcX < 0)
++                    srcX += image->width;
++                srcY %= image->height;
++                if (srcY < 0)
++                    srcY += image->height;
++            } else if (srcX < 0 or srcY < 0 or srcX >= image->width or srcY >= image->height)
+                 continue;
+-            drawPixel(point.x, point.y, image->getBufferPixel(srcPoint.x, srcPoint.y));
++            auto color = image->getPixel(srcX, srcY);
++            if (color != LCDSolidColor::Clear)
++                drawPixel(x + j, y + i, color);
+         }
+     }
+ }
+@@ -1346,6 +1363,20 @@ bool Graphics::checkBitmapMaskCollision(Bitmap bitmap1, int x1, int y1, Graphics
+     return false;
+ }
+ 
++void Graphics::updateAndDrawSprites() {
++    if (updatingSprites) // Ignore calls from within sprite callbacks
++        return;
++    updatingSprites = true;
++    try {
++        updateSprites();
++        drawSprites();
++    } catch (...) {
++        updatingSprites = false;
++        throw;
++    }
++    updatingSprites = false;
++}
++
+ void Graphics::updateSprites() {
+     // Todo: Supposed to be updated in sorted order?
+     for (auto &sprite : vector(spriteDrawList)) { // Guard against modifications in callback
+diff --git a/core/Graphics.hpp b/core/Graphics.hpp
+index c035ca6..42071ff 100644
+--- a/core/Graphics.hpp
++++ b/core/Graphics.hpp
+@@ -517,6 +517,10 @@ namespace cranked {
+ 
+         void updateSprites();
+ 
++        void updateAndDrawSprites();
++
++        bool updatingSprites{};
++
+         void drawSprites();
+ 
+         void addSpriteDirtyRect(IntRect rect);
+diff --git a/core/LuaEngine.cpp b/core/LuaEngine.cpp
+index 12bbbfe..3d5e1d3 100644
+--- a/core/LuaEngine.cpp
++++ b/core/LuaEngine.cpp
+@@ -52,7 +52,7 @@ void LuaEngine::init() {
+                     luaL_loadbuffer(luaInterpreter, (char *) file.data.data(), file.data.size(), file.name.c_str());
+                     if (int result = lua_pcall(luaInterpreter, 0, 0, 0); result != LUA_OK)
+                         throw CrankedError("Failed to load '{}': {}", file.name, getLuaError(result));
+-                    loadedLuaFiles.emplace(source, source + strlen(source) - 4);
++                    loadedLuaFiles.emplace(source);
+                     break;
+                 }
+             lastLuaFile = &file;
+diff --git a/core/LuaEngine.hpp b/core/LuaEngine.hpp
+index 9532019..fe3fae9 100644
+--- a/core/LuaEngine.hpp
++++ b/core/LuaEngine.hpp
+@@ -262,7 +262,7 @@ namespace cranked {
+ 
+         [[nodiscard]] int getIntElement(int n) const {
+             lua_geti(context, index, n);
+-            auto value = lua_tointeger(context, -1);
++            auto value = (int) lua_tonumber(context, -1); // Floats are truncated
+             lua_pop(context, 1);
+             return value;
+         }
+@@ -335,7 +335,7 @@ namespace cranked {
+ 
+         [[nodiscard]] int getIntField(const char *name) const {
+             lua_getfield(context, index, name);
+-            auto value = lua_tointeger(context, -1);
++            auto value = (int) lua_tonumber(context, -1); // Floats are truncated
+             lua_pop(context, 1);
+             return value;
+         }
+diff --git a/core/LuaRuntime.cpp b/core/LuaRuntime.cpp
+index ed6bee4..aaa32f0 100644
+--- a/core/LuaRuntime.cpp
++++ b/core/LuaRuntime.cpp
+@@ -1,3 +1,4 @@
++#include <bit>
+ #include "LuaRuntime.hpp"
+ #include "Perlin.hpp"
+ #include "gen/LuaRuntimeSource.hpp"
+@@ -6,19 +7,31 @@ using namespace cranked;
+ 
+ // Todo: Use new functions (setResourceElement/setResourceField, returnValues, rectFromArgs, intRectFromArgs, LuaValRet without calling pushResource/pushRect/pushVec)
+ 
+-static LuaRet import_lua(Cranked *cranked, const char *name) {
++static LuaRet import_lua(Cranked *cranked, const char *path) {
+     // Todo: Properly normalize paths
+-    if (cranked->luaEngine.loadedLuaFiles.contains(name))
+-        return 0;
++    string nameStr = path;
++    if (nameStr.ends_with(".lua"))
++        nameStr.resize(nameStr.size() - 4);
++    const char *name = nameStr.c_str();
++    auto context = cranked->getLuaContext();
++    // Module return values are kept in the registry, so repeated imports return them like `require`
++    luaL_getsubtable(context, LUA_REGISTRYINDEX, "cranked.imports");
++    if (cranked->luaEngine.loadedLuaFiles.contains(name)) {
++        lua_getfield(context, -1, name);
++        return 1;
++    }
+     for (auto &file: cranked->rom->pdzFiles)
+         if (file.type == Rom::FileType::LUAC and file.name == name) { // Name gets extension removed at compile time
+-            luaL_loadbuffer(cranked->getLuaContext(), (char *) file.data.data(), file.data.size(), file.name.c_str());
+-            if (lua_pcall(cranked->getLuaContext(), 0, 0, 0) != LUA_OK) {
+-                luaL_error(cranked->getLuaContext(), "Failed to load module `%s`: %s", name, lua_tostring(cranked->getLuaContext(), -1));
++            cranked->luaEngine.loadedLuaFiles.emplace(name); // Before running, so circular imports don't recurse
++            luaL_loadbuffer(context, (char *) file.data.data(), file.data.size(), file.name.c_str());
++            if (lua_pcall(context, 0, 1, 0) != LUA_OK) {
++                cranked->luaEngine.loadedLuaFiles.erase(name);
++                luaL_error(context, "Failed to load module `%s`: %s", name, lua_tostring(context, -1));
+                 return 1;
+             }
+-            cranked->luaEngine.loadedLuaFiles.emplace(name);
+-            return 0;
++            lua_pushvalue(context, -1);
++            lua_setfield(context, -3, name);
++            return 1;
+         }
+     if (cranked->rom->findRomFile(name)) // Ignore imports for resource files
+         return 0;
+@@ -234,10 +247,10 @@ static LuaRet playdate_file_read_lua(Cranked *context, File file, int bytes) {
+ 
+ static LuaRet playdate_file_readline_lua(lua_State *context, File file) {
+     auto result = Cranked::fromLuaContext(context)->files.readline(file);
+-    if (result.empty())
+-        lua_pushnil(context);
++    if (result)
++        lua_pushstring(context, result->c_str());
+     else
+-        lua_pushstring(context, result.c_str());
++        lua_pushnil(context);
+     return 1;
+ }
+ 
+@@ -300,6 +313,21 @@ static LuaRet json_decodeFile_lua(lua_State *context, File file) {
+     return json_decode_lua(cranked, buffer.data());
+ }
+ 
++/// Accepts a file or a path, like on hardware
++static LuaRet json_decodeFile_path_lua(lua_State *context, LuaVal arg) {
++    auto cranked = Cranked::fromLuaContext(context);
++    if (!arg.isString())
++        return json_decodeFile_lua(context, arg.asUserdataObject<File>());
++    auto file = cranked->files.open(arg.asString(), FileOptions::ReadDataFallback);
++    if (!file) { // Missing files return nil
++        lua_pushnil(context);
++        return 1;
++    }
++    auto result = json_decodeFile_lua(context, file);
++    cranked->files.close(file);
++    return result;
++}
++
+ static string jsonEncodeTable(lua_State *context, LuaVal table, bool pretty) {
+     // Todo: This should be improved to properly support non-array tables
+     function<void(nlohmann::json *)> encodeTable;
+@@ -803,7 +831,7 @@ static vector<int32> getPolygonPoints(Cranked *cranked, LuaVal arg) {
+     } else {
+         int top = lua_gettop(context);
+         for (int i = arg; i <= top; i++)
+-            points.emplace_back(lua_tointeger(context, i));
++            points.emplace_back((int32) lua_tonumber(context, i));
+     }
+     return points;
+ }
+@@ -847,25 +875,25 @@ static LuaValRet playdate_graphics_perlinArray_lua(Cranked *cranked, int count,
+ }
+ 
+ static void playdate_graphics_setClipRect_lua(Cranked *cranked, LuaVal arg1, int y, int width, int height) {
+-    if (arg1.isTable())
+-        cranked->graphics.getContext().clipRect = arg1.asIntRect();
+-    else
+-        cranked->graphics.getContext().clipRect = {arg1.asInt(), y, width, height};
++    auto &displayContext = cranked->graphics.getContext();
++    auto rect = arg1.isTable() ? arg1.asIntRect() : IntRect{arg1.asInt(), y, width, height};
++    displayContext.clipRect = rect + displayContext.drawOffset; // Stored in screen space
+ }
+ 
+ static LuaRet playdate_graphics_getClipRect_lua(Cranked *cranked) {
+-    return returnRectValues(cranked, cranked->graphics.getContext().clipRect);
++    auto &displayContext = cranked->graphics.getContext();
++    return returnRectValues(cranked, displayContext.clipRect - displayContext.drawOffset);
+ }
+ 
+ static void playdate_graphics_setScreenClipRect_lua(Cranked *cranked, LuaVal arg1, int y, int width, int height) {
+     auto &displayContext = cranked->graphics.getContext();
+     auto rect = arg1.isTable() ? arg1.asIntRect() : IntRect{arg1.asInt(), y, width, height};
+-    displayContext.clipRect = rect + displayContext.drawOffset; // Todo: Verify offset direction
++    displayContext.clipRect = rect;
+ }
+ 
+ static LuaRet playdate_graphics_getScreenClipRect_lua(Cranked *cranked) {
+     auto &displayContext = cranked->graphics.getContext();
+-    pushRect(cranked, displayContext.clipRect - displayContext.drawOffset); // Todo: Verify offset direction
++    pushRect(cranked, displayContext.clipRect);
+     return 1;
+ }
+ 
+@@ -1206,21 +1234,47 @@ static void playdate_display_loadImage_lua(Cranked *cranked, const char *path) {
+             cranked->graphics.frameBuffer->drawPixel(j, i, image->getPixel(j, i));
+ }
+ 
++/// Loads a compiled `.pdz` (or Lua file) from the data folder or the game as a function
+ static LuaRet playdate_file_load_lua(Cranked *cranked, const char *path, LuaVal env) {
+-    // Todo: Resolve data files?
+-    // Todo: Should be added to Rom pdz list for loading assets?
+-    luaL_loadfile(cranked->getLuaContext(), path);
++    auto context = cranked->getLuaContext();
++    string name = path;
++    File file = cranked->files.open(name, FileOptions::ReadDataFallback);
++    if (!file and !name.ends_with(".pdz"))
++        file = cranked->files.open(name += ".pdz", FileOptions::ReadDataFallback);
++    if (!file)
++        return returnValues(cranked, nullptr, "File not found");
++    vector<uint8> data;
++    uint8 buffer[4096];
++    for (int read; (read = cranked->files.read(file, buffer, sizeof(buffer))) > 0;)
++        data.insert(data.end(), buffer, buffer + read);
++    cranked->files.close(file);
++    if (data.size() > 12 and memcmp(data.data(), "Playdate PDZ", 12) == 0) {
++        vector<uint8> code;
++        for (auto &entry : Rom::loadPDZ(data))
++            if (entry.type == Rom::FileType::LUAC) {
++                code = entry.data;
++                break;
++            }
++        data = code;
++    }
++    if (luaL_loadbuffer(context, (char *) data.data(), data.size(), name.c_str()) != LUA_OK)
++        return returnValues(cranked, nullptr, lua_tostring(context, -1));
+     if (!env.isNil()) {
+-        lua_pushvalue(cranked->getLuaContext(), env);
+-        lua_setupvalue(cranked->getLuaContext(), -2, 1);
++        lua_pushvalue(context, env);
++        lua_setupvalue(context, -2, 1);
+     }
+     return 1;
+ }
+ 
+ static LuaRet playdate_file_run_lua(Cranked *cranked, const char *path, LuaVal env) {
++    auto context = cranked->getLuaContext();
++    int base = lua_gettop(context);
+     playdate_file_load_lua(cranked, path, env);
+-    lua_call(cranked->getLuaContext(), 0, LUA_MULTRET);
+-    return lua_gettop(cranked->getLuaContext());
++    if (lua_isnil(context, base + 1))
++        return luaL_error(context, "%s", lua_tostring(context, base + 2));
++    lua_settop(context, base + 1);
++    lua_call(context, 0, LUA_MULTRET);
++    return lua_gettop(context) - base;
+ }
+ 
+ static LuaRet playdate_graphics_imagetable_new_lua(Cranked *cranked, LuaVal arg1, LuaVal arg2) {
+@@ -1590,12 +1644,9 @@ static void playdate_graphics_sprite_gc_lua(Cranked *cranked, Sprite sprite) {
+ }
+ 
+ static void playdate_graphics_sprite_update_lua(Cranked *cranked, Sprite sprite) {
+-    if (sprite)
+-        sprite->update();
+-    else {
+-        cranked->graphics.updateSprites();
+-        cranked->graphics.drawSprites();
+-    }
++    if (sprite) // Default `sprite:update()` does nothing, overrides are called by the sprite system
++        return;
++    cranked->graphics.updateAndDrawSprites();
+ }
+ 
+ static void playdate_graphics_sprite_setImage_lua(Cranked *cranked, Sprite sprite, Bitmap image, GraphicsFlip flip, float scale, LuaVal yScale) {
+@@ -2302,9 +2353,51 @@ static int playdate_sound_getSampleRate_lua(Cranked *cranked) {
+     return 44100;
+ }
+ 
++/// MIDI note from a number or a note name like "C4", "F#2" or "Bb-1"
++static float luaToMIDINote(LuaVal val) {
++    if (!val.isString())
++        return val.asFloat();
++    string name = val.asString();
++    static constexpr int OFFSETS[]{9, 11, 0, 2, 4, 5, 7}; // A-G
++    if (name.empty() or toupper(name[0]) < 'A' or toupper(name[0]) > 'G')
++        throw CrankedError("Invalid note name: {}", name);
++    int note = OFFSETS[toupper(name[0]) - 'A'];
++    size_t i = 1;
++    for (; i < name.size() and (name[i] == '#' or name[i] == 'b'); i++)
++        note += name[i] == '#' ? 1 : -1;
++    return (float) (note + 12 * (stoi(name.substr(i)) + 1));
++}
++
++static float luaToFrequency(LuaVal val) {
++    return val.isString() ? noteToFrequency(luaToMIDINote(val)) : val.asFloat();
++}
++
++/// Converts a Lua sound time in seconds (0 or past is now) to absolute sound time
++static uint32 luaToSoundTime(Cranked *cranked, LuaVal when) {
++    return when.isNil() ? 0 : (uint32) soundFramesFromSeconds(when.asFloat());
++}
++
++static int luaToLength(LuaVal length) {
++    return length.isNil() or length.asFloat() <= 0 ? -1 : soundFramesFromSeconds(length.asFloat());
++}
++
++static float playdate_sound_getCurrentTime_lua(Cranked *cranked) {
++    return (float) cranked->audio.sampleTime / AUDIO_SAMPLING_RATE;
++}
++
+ static LuaValRet playdate_sound_playingSources_lua(Cranked *cranked) {
+     auto table = pushTable(cranked);
+-    // Todo
++    int n = 1;
++    auto add = [&](SoundChannel channel) {
++        for (auto &source : channel->sources)
++            if (source->playing) {
++                pushResource(cranked, source.get());
++                lua_seti(cranked->getLuaContext(), table.index, n++);
++            }
++    };
++    add(cranked->audio.mainChannel.get());
++    for (auto &channel : cranked->audio.channels)
++        add(channel.get());
+     return table;
+ }
+ 
+@@ -2326,8 +2419,19 @@ static void playdate_sound_resetTime_lua(Cranked *cranked) {
+     cranked->audio.sampleTime = 0;
+ }
+ 
+-static SamplePlayer playdate_sound_sampleplayer_new_lua(Cranked *cranked, LuaVal sample) {
+-    return cranked->audio.allocateSource<SamplePlayer_32>();
++static LuaRet playdate_sound_sampleplayer_new_lua(Cranked *cranked, LuaVal sample) {
++    AudioSample loaded{};
++    if (sample.isString()) { // Missing files return nil and an error, like on hardware
++        try {
++            loaded = cranked->audio.loadSample(sample.asString());
++        } catch (exception &ex) {
++            return returnValues(cranked, nullptr, ex.what());
++        }
++    } else if (!sample.isNil())
++        loaded = sample.asUserdataObject<AudioSample>();
++    auto player = cranked->audio.allocateSource<SamplePlayer_32>();
++    player->sample = loaded;
++    return returnValues(cranked, player);
+ }
+ 
+ static void playdate_sound_sampleplayer_gc_lua(Cranked *cranked, SamplePlayer player) {
+@@ -2338,30 +2442,56 @@ static SamplePlayer playdate_sound_sampleplayer_copy_lua(Cranked *cranked, Sampl
+     return player->copy();
+ }
+ 
+-static void playdate_sound_sampleplayer_play_lua(Cranked *cranked, SamplePlayer player, int repeatCount, LuaVal rate) {
+-    // Todo
++static void playdate_sound_sampleplayer_play_lua(Cranked *cranked, SamplePlayer player, LuaVal repeatCount, LuaVal rate) {
++    player->playing = true;
++    player->repeat = repeatCount.isNil() ? 1 : repeatCount.asInt();
++    if (!rate.isNil())
++        player->rate = rate.asFloat();
+ }
+ 
+-static bool playdate_sound_sampleplayer_playAt_lua(Cranked *cranked, SamplePlayer player, int when, LuaVal vol, LuaVal rightVol, LuaVal rate) {
+-    // Todo
+-    return false;
++static bool playdate_sound_sampleplayer_playAt_lua(Cranked *cranked, SamplePlayer player, LuaVal when, LuaVal vol, LuaVal rightVol, LuaVal rate) {
++    player->startTime = luaToSoundTime(cranked, when);
++    if (!vol.isNil()) {
++        player->leftVolume = vol.asFloat();
++        player->rightVolume = rightVol.isNil() ? player->leftVolume : rightVol.asFloat();
++    }
++    player->playing = true;
++    player->repeat = 1;
++    if (!rate.isNil())
++        player->rate = rate.asFloat();
++    return true;
+ }
+ 
+ static void playdate_sound_sampleplayer_setVolume_lua(Cranked *cranked, SamplePlayer player, float vol, LuaVal rightVol) {
+-    // Todo
++    player->leftVolume = clamp(vol, 0.0f, 1.0f);
++    player->rightVolume = rightVol.isNil() ? player->leftVolume : clamp(rightVol.asFloat(), 0.0f, 1.0f);
+ }
+ 
+ static LuaRet playdate_sound_sampleplayer_getVolume_lua(Cranked *cranked, SamplePlayer player) {
+-    // Todo
+-    return 0;
++    lua_pushnumber(cranked->getLuaContext(), player->leftVolume);
++    lua_pushnumber(cranked->getLuaContext(), player->rightVolume);
++    return 2;
++}
++
++static void setLuaRef(Cranked *cranked, int &ref, LuaVal val) {
++    auto context = cranked->getLuaContext();
++    if (ref)
++        luaL_unref(context, LUA_REGISTRYINDEX, ref);
++    ref = 0;
++    if (!val.isNil()) {
++        lua_pushvalue(context, val);
++        ref = luaL_ref(context, LUA_REGISTRYINDEX);
++    }
+ }
+ 
+ static void playdate_sound_sampleplayer_setLoopCallback_lua(Cranked *cranked, SamplePlayer player, LuaVal callback, LuaVal arg) {
+-    // Todo
++    setLuaRef(cranked, player->luaLoopCallback, callback);
++    setLuaRef(cranked, player->luaLoopArg, arg);
+ }
+ 
+ static void playdate_sound_sampleplayer_setFinishCallback_lua(Cranked *cranked, SamplePlayer player, LuaVal callback, LuaVal arg) {
+-    // Todo
++    setLuaRef(cranked, player->luaCompletionCallback, callback);
++    setLuaRef(cranked, player->luaCompletionArg, arg);
+ }
+ 
+ static AudioSample playdate_sound_sampleplayer_getSample_lua(Cranked *cranked, SamplePlayer player) {
+@@ -2372,38 +2502,54 @@ static void playdate_sound_sampleplayer_setRateMod_lua(Cranked *cranked, SampleP
+     player->rateModulator = cranked->audio.signalFromDerived(signalDerived);
+ }
+ 
+-static FilePlayer playdate_sound_fileplayer_new_lua(Cranked *cranked, LuaVal arg1, LuaVal arg2) {
+-    // Todo
+-    return cranked->audio.allocateSource<FilePlayer_32>();
++static LuaRet playdate_sound_fileplayer_new_lua(Cranked *cranked, LuaVal arg1, LuaVal arg2) {
++    auto player = cranked->audio.allocateSource<FilePlayer_32>();
++    if (arg1.isString() and !player->load(arg1.asString()))
++        return returnValues(cranked, nullptr, "File not found");
++    return returnValues(cranked, player);
+ }
+ 
+ static void playdate_sound_fileplayer_gc_lua(Cranked *cranked, FilePlayer player) {
+     player->dereference();
+ }
+ 
+-static void playdate_sound_fileplayer_load_lua(Cranked *cranked, FilePlayer player, const char *path) {
+-    // Todo
++static LuaRet playdate_sound_fileplayer_load_lua(Cranked *cranked, FilePlayer player, const char *path) {
++    if (player->load(path))
++        return returnValues(cranked, true);
++    return returnValues(cranked, false, "File not found");
+ }
+ 
+-static void playdate_sound_fileplayer_play_lua(Cranked *cranked, FilePlayer player, int repeatCount) {
+-    // Todo
++static LuaRet playdate_sound_fileplayer_play_lua(Cranked *cranked, FilePlayer player, LuaVal repeatCount) {
++    if (!player->getSample())
++        return returnValues(cranked, false, "No file loaded");
++    player->playing = true;
++    player->paused = false;
++    player->repeat = repeatCount.isNil() ? 1 : repeatCount.asInt();
++    return returnValues(cranked, true);
+ }
+ 
+ static void playdate_sound_fileplayer_setFinishCallback_lua(Cranked *cranked, FilePlayer player, LuaVal callback, LuaVal arg) {
+-    // Todo
++    setLuaRef(cranked, player->luaCompletionCallback, callback);
++    setLuaRef(cranked, player->luaCompletionArg, arg);
+ }
+ 
+ static void playdate_sound_fileplayer_setLoopRange_lua(Cranked *cranked, FilePlayer player, float start, LuaVal end, LuaVal loopCallback, LuaVal arg) {
+-    // Todo
++    float rate = player->getSample() ? (float) player->getSample()->sampleRate : AUDIO_SAMPLING_RATE;
++    player->loopStart = (int) (start * rate);
++    player->loopEnd = end.isNil() ? 0 : (int) (end.asFloat() * rate);
++    if (!loopCallback.isNil()) {
++        setLuaRef(cranked, player->luaLoopCallback, loopCallback);
++        setLuaRef(cranked, player->luaLoopArg, arg);
++    }
+ }
+ 
+ static void playdate_sound_fileplayer_setLoopCallback_lua(Cranked *cranked, FilePlayer player, LuaVal callback, LuaVal arg) {
+-    // Todo
++    setLuaRef(cranked, player->luaLoopCallback, callback);
++    setLuaRef(cranked, player->luaLoopArg, arg);
+ }
+ 
+ static bool playdate_sound_fileplayer_setBufferSize_lua(Cranked *cranked, FilePlayer player, float seconds) {
+-    // Todo
+-    return false;
++    return true; // Files are fully decoded, no buffering
+ }
+ 
+ static void playdate_sound_fileplayer_setRateMod_lua(Cranked *cranked, FilePlayer player, SynthSignalValue *signalDerived) {
+@@ -2411,12 +2557,29 @@ static void playdate_sound_fileplayer_setRateMod_lua(Cranked *cranked, FilePlaye
+ }
+ 
+ static void playdate_sound_fileplayer_setVolume_lua(Cranked *cranked, FilePlayer player, float left, LuaVal right, LuaVal fadeSeconds, LuaVal fadeCallback, LuaVal arg) {
+-    // Todo
++    left = clamp(left, 0.0f, 1.0f);
++    float rightVol = right.isNil() ? left : clamp(right.asFloat(), 0.0f, 1.0f);
++    float fade = fadeSeconds.isNil() ? 0 : fadeSeconds.asFloat();
++    if (fade <= 0) {
++        player->leftVolume = left;
++        player->rightVolume = rightVol;
++        player->leftFadeSpeed = player->rightFadeSpeed = 0;
++        return;
++    }
++    player->leftFadeTarget = left;
++    player->rightFadeTarget = rightVol;
++    player->leftFadeSpeed = (left - player->leftVolume) / (fade * AUDIO_SAMPLING_RATE);
++    player->rightFadeSpeed = (rightVol - player->rightVolume) / (fade * AUDIO_SAMPLING_RATE);
++    setLuaRef(cranked, player->luaFadeCallback, fadeCallback);
++    setLuaRef(cranked, player->luaFadeArg, arg);
++    if (player->leftFadeSpeed == 0 and player->rightFadeSpeed == 0)
++        cranked->audio.pendingCallbacks.emplace_back(player, 2);
+ }
+ 
+ static LuaRet playdate_sound_fileplayer_getVolume_lua(Cranked *cranked, FilePlayer player) {
+-    // Todo
+-    return 0;
++    lua_pushnumber(cranked->getLuaContext(), player->leftVolume);
++    lua_pushnumber(cranked->getLuaContext(), player->rightVolume);
++    return 2;
+ }
+ 
+ static LuaRet playdate_sound_sample_new_lua(Cranked *cranked, LuaVal arg1, LuaVal arg2) {
+@@ -2438,8 +2601,16 @@ static void playdate_sound_sample_gc_lua(Cranked *cranked, AudioSample sample) {
+ }
+ 
+ static AudioSample playdate_sound_sample_getSubsample_lua(Cranked *cranked, AudioSample sample, int start, int end) {
+-    // Todo
+-    return nullptr;
++    start = clamp(start, 0, sample->frames());
++    end = clamp(end, start, sample->frames());
++    auto sub = cranked->heap.construct<AudioSample_32>(*cranked, 0);
++    sub->sampleRate = sample->sampleRate;
++    sub->channels = sample->channels;
++    sub->soundFormat = sample->channels == 2 ? SoundFormat::Stereo16bit : SoundFormat::Mono16bit;
++    sub->pcm.assign(sample->pcm.begin() + start * sample->channels, sample->pcm.begin() + end * sample->channels);
++    sub->data.resize(sub->pcm.size() * 2);
++    memcpy(sub->data.data(), sub->pcm.data(), sub->data.size());
++    return sub;
+ }
+ 
+ static LuaRet playdate_sound_sample_load_lua(Cranked *cranked, AudioSample sample, const char *path) {
+@@ -2448,6 +2619,8 @@ static LuaRet playdate_sound_sample_load_lua(Cranked *cranked, AudioSample sampl
+         sample->data = loaded->data;
+         sample->soundFormat = loaded->soundFormat;
+         sample->sampleRate = loaded->sampleRate;
++        sample->pcm = loaded->pcm;
++        sample->channels = loaded->channels;
+         return returnValues(cranked, true); // Todo: Correct return value?
+     } catch (exception &ex) {
+         return returnValues(cranked, nullptr, ex.what());
+@@ -2463,18 +2636,17 @@ static SoundFormat playdate_sound_sample_getFormat_lua(Cranked *cranked, AudioSa
+ }
+ 
+ static LuaRet playdate_sound_sample_getLength_lua(Cranked *cranked, AudioSample sample) {
+-    int length = (int)sample->data.size();
+-    return returnValues(cranked, length, length);
++    return returnValues(cranked, sample->length(), sample->frames());
+ }
+ 
+-static SamplePlayer playdate_sound_sample_play_lua(Cranked *cranked, AudioSample sample, int repeatCount, LuaVal rate) {
++static SamplePlayer playdate_sound_sample_play_lua(Cranked *cranked, AudioSample sample, LuaVal repeatCount, LuaVal rate) {
+     auto player = cranked->audio.allocateSource<SamplePlayer_32>();
+     player->sample = sample;
+     playdate_sound_sampleplayer_play_lua(cranked, player, repeatCount, rate);
+     return player;
+ }
+ 
+-static SamplePlayer playdate_sound_sample_playAt_lua(Cranked *cranked, AudioSample sample, int when, LuaVal vol, LuaVal rightVol, LuaVal rate) {
++static SamplePlayer playdate_sound_sample_playAt_lua(Cranked *cranked, AudioSample sample, LuaVal when, LuaVal vol, LuaVal rightVol, LuaVal rate) {
+     auto player = cranked->audio.allocateSource<SamplePlayer_32>();
+     player->sample = sample;
+     playdate_sound_sampleplayer_playAt_lua(cranked, player, when, vol, rightVol, rate);
+@@ -2497,8 +2669,15 @@ static void playdate_sound_channel_remove_lua(Cranked *cranked, SoundChannel cha
+     eraseByEquivalentKey(cranked->audio.channels, channel);
+ }
+ 
+-static Synth playdate_sound_synth_new_lua(Cranked *cranked) {
+-    return cranked->audio.allocateSource<PDSynth_32>();
++static Synth playdate_sound_synth_new_lua(Cranked *cranked, LuaVal arg1, LuaVal sustainStart, LuaVal sustainEnd) {
++    auto synth = cranked->audio.allocateSource<PDSynth_32>();
++    if (arg1.isUserdataObject()) {
++        synth->sample = arg1.asUserdataObject<AudioSample>();
++        synth->sampleSustainStart = sustainStart.isNil() ? 0 : (uint32) (sustainStart.asFloat() * synth->sample->sampleRate);
++        synth->sampleSustainEnd = sustainEnd.isNil() ? 0 : (uint32) (sustainEnd.asFloat() * synth->sample->sampleRate);
++    } else if (!arg1.isNil())
++        synth->waveform = (SoundWaveform) arg1.asInt();
++    return synth;
+ }
+ 
+ static void playdate_sound_synth_gc_lua(Cranked *cranked, Synth synth) {
+@@ -2506,54 +2685,66 @@ static void playdate_sound_synth_gc_lua(Cranked *cranked, Synth synth) {
+ }
+ 
+ static Synth playdate_sound_synth_copy_lua(Cranked *cranked, Synth synth) {
+-    // Todo
+-    return nullptr;
++    return synth->copy();
+ }
+ 
+-static void playdate_sound_synth_playNote_lua(Cranked *cranked, Synth synth, float pitch, LuaVal volume, LuaVal length, LuaVal when) {
+-    // Todo
++static void playdate_sound_synth_playNote_lua(Cranked *cranked, Synth synth, LuaVal pitch, LuaVal volume, LuaVal length, LuaVal when) {
++    synth->playNote(luaToFrequency(pitch), volume.isNil() ? 1 : volume.asFloat(), luaToLength(length), luaToSoundTime(cranked, when));
+ }
+ 
+-static void playdate_sound_synth_playMIDINote_lua(Cranked *cranked, Synth synth, float note, LuaVal volume, LuaVal length, LuaVal when) {
+-    // Todo
++static void playdate_sound_synth_playMIDINote_lua(Cranked *cranked, Synth synth, LuaVal note, LuaVal volume, LuaVal length, LuaVal when) {
++    synth->playNote(noteToFrequency(luaToMIDINote(note)), volume.isNil() ? 1 : volume.asFloat(), luaToLength(length), luaToSoundTime(cranked, when));
+ }
+ 
+ static void playdate_sound_synth_setADSR_lua(Cranked *cranked, Synth synth, float attack, float decay, float sustain, float release) {
+-    // Todo
++    if (!synth->envelope)
++        synth->envelope = cranked->heap.construct<PDSynthEnvelope_32>(*cranked);
++    synth->envelope->attack = attack;
++    synth->envelope->decay = decay;
++    synth->envelope->sustain = sustain;
++    synth->envelope->release = release;
+ }
+ 
+ static void playdate_sound_synth_setEnvelopeCurvature_lua(Cranked *cranked, Synth synth, float amount) {
+-    // Todo
++    if (synth->envelope)
++        synth->envelope->curvature = amount;
+ }
+ 
+ static SynthEnvelope playdate_sound_synth_getEnvelope_lua(Cranked *cranked, Synth synth) {
+-    // Todo
+-    return nullptr;
++    return synth->envelope;
+ }
+ 
+ static void playdate_sound_synth_setFinishCallback_lua(Cranked *cranked, Synth synth, LuaVal callback) {
+-    // Todo
++    setLuaRef(cranked, synth->luaCompletionCallback, callback);
+ }
+ 
+ static void playdate_sound_synth_setLegato_lua(Cranked *cranked, Synth synth, bool flag) {
+-    // Todo
++    synth->legato = flag;
++    if (synth->envelope)
++        synth->envelope->legato = flag;
+ }
+ 
+ static void playdate_sound_synth_setVolume_lua(Cranked *cranked, Synth synth, float left, LuaVal right) {
+-    // Todo
++    synth->leftVolume = clamp(left, 0.0f, 1.0f);
++    synth->rightVolume = right.isNil() ? synth->leftVolume : clamp(right.asFloat(), 0.0f, 1.0f);
+ }
+ 
+ static LuaRet playdate_sound_synth_getVolume_lua(Cranked *cranked, Synth synth) {
+-    // Todo
+-    return 0;
++    lua_pushnumber(cranked->getLuaContext(), synth->leftVolume);
++    lua_pushnumber(cranked->getLuaContext(), synth->rightVolume);
++    return 2;
+ }
+ 
+ static void playdate_sound_synth_setWaveform_lua(Cranked *cranked, Synth synth, LuaVal waveform) {
+-    // Todo
++    synth->waveform = (SoundWaveform) waveform.asInt();
++    synth->sample.reset();
++    synth->waveTableColumns = 0;
+ }
+ 
+-static void playdate_sound_synth_setWavetable_lua(Cranked *cranked, Synth synth, AudioSample sample, int sampleSize, int xSize, LuaVal ySize) {
+-    // Todo
++static bool playdate_sound_synth_setWavetable_lua(Cranked *cranked, Synth synth, AudioSample sample, int sampleSize, int xSize, LuaVal ySize) {
++    if (sampleSize <= 0 or (sampleSize & (sampleSize - 1)))
++        return false;
++    return playdate_sound_synth_setWavetable(cranked, synth, sample, std::countr_zero((uint32) sampleSize), xSize, ySize.isNil() ? 0 : ySize.asInt());
+ }
+ 
+ static SynthLFO playdate_sound_lfo_new_lua(Cranked *cranked, LFOType type) {
+@@ -2564,8 +2755,12 @@ static void playdate_sound_lfo_gc_lua(Cranked *cranked, SynthLFO lfo) {
+     lfo->dereference();
+ }
+ 
+-static void playdate_sound_lfo_setArpeggio_lua(Cranked *cranked, int note1, LuaVal arg1) {
+-    // Todo
++static void playdate_sound_lfo_setArpeggio_lua(Cranked *cranked, SynthLFO lfo) {
++    auto context = cranked->getLuaContext();
++    lfo->type = LFOType::Arpeggiator;
++    lfo->arpeggiationSteps.clear();
++    for (int i = 2; i <= lua_gettop(context); i++)
++        lfo->arpeggiationSteps.push_back((float) lua_tonumber(context, i));
+ }
+ 
+ static SynthEnvelope playdate_sound_envelope_new_lua(Cranked *cranked, float attack, float decay, float sustain, float release) {
+@@ -2585,11 +2780,11 @@ static void playdate_sound_envelope_setOffset_lua(Cranked *cranked, SynthEnvelop
+ }
+ 
+ static void playdate_sound_envelope_trigger_lua(Cranked *cranked, SynthEnvelope envelope, float velocity, LuaVal length) {
+-    // Todo
++    envelope->trigger(velocity, cranked->audio.sampleTime, luaToLength(length));
+ }
+ 
+ static void playdate_sound_envelope_setGlobal_lua(Cranked *cranked, SynthEnvelope envelope, bool flag) {
+-    // Todo
++    // Envelope values are computed from sound time, so global envelopes need no extra handling
+ }
+ 
+ static BitCrusher playdate_sound_effect_bitcrusher_new_lua(Cranked *cranked) {
+@@ -2633,31 +2828,40 @@ static void playdate_sound_effect_overdrive_gc_lua(Cranked *cranked, Overdrive o
+ }
+ 
+ static DelayLine playdate_sound_delayline_new_lua(Cranked *cranked, float length) {
+-    return cranked->heap.construct<DelayLine_32>(*cranked, length, true); // Todo: Stereo flag?
++    return cranked->heap.construct<DelayLine_32>(*cranked, soundFramesFromSeconds(length), true);
+ }
+ 
+ static void playdate_sound_delayline_gc_lua(Cranked *cranked, DelayLine delayLine) {
+     delayLine->dereference();
+ }
+ 
+-static DelayLineTap playdate_sound_delayline_addTap_lua(Cranked *cranked, DelayLine delayLine, int delay) {
+-    return cranked->audio.allocateSource<DelayLineTap_32>(delayLine, delay);
++static DelayLineTap playdate_sound_delayline_addTap_lua(Cranked *cranked, DelayLine delayLine, float delay) {
++    auto tap = cranked->audio.allocateSource<DelayLineTap_32>(delayLine, soundFramesFromSeconds(delay));
++    tap->playing = true;
++    return tap;
++}
++
++static void playdate_sound_delaylinetap_setDelay_lua(Cranked *cranked, DelayLineTap tap, float delay) {
++    tap->delayFrames = soundFramesFromSeconds(delay);
+ }
+ 
+ static void playdate_sound_delaylinetap_gc_lua(Cranked *cranked, DelayLineTap tap) {
+     tap->dereference();
+ }
+ 
+-static void playdate_sound_delaylinetap_setVolume_lua(Cranked *cranked, DelayLineTap tap) {
+-    // Todo
++static void playdate_sound_delaylinetap_setVolume_lua(Cranked *cranked, DelayLineTap tap, float volume) {
++    tap->leftVolume = tap->rightVolume = clamp(volume, 0.0f, 1.0f);
+ }
+ 
+-static void playdate_sound_delaylinetap_getVolume_lua(Cranked *cranked, DelayLineTap tap) {
+-    // Todo
++static float playdate_sound_delaylinetap_getVolume_lua(Cranked *cranked, DelayLineTap tap) {
++    return tap->leftVolume;
+ }
+ 
+-static SoundSequence playdate_sound_sequence_new_lua(Cranked *cranked) {
+-    return cranked->audio.allocateSource<SoundSequence_32>();
++static SoundSequence playdate_sound_sequence_new_lua(Cranked *cranked, LuaVal path) {
++    auto sequence = cranked->audio.allocateSource<SoundSequence_32>();
++    if (path.isString())
++        sequence->loadMIDI(cranked->rom->readRomFile(path.asString()));
++    return sequence;
+ }
+ 
+ static void playdate_sound_sequence_gc_lua(Cranked *cranked, SoundSequence sequence) {
+@@ -2665,36 +2869,47 @@ static void playdate_sound_sequence_gc_lua(Cranked *cranked, SoundSequence seque
+ }
+ 
+ static void playdate_sound_sequence_play_lua(Cranked *cranked, SoundSequence sequence, LuaVal finishCallback) {
+-    // Todo
++    setLuaRef(cranked, sequence->luaCompletionCallback, finishCallback);
++    sequence->play();
+ }
+ 
+ static void playdate_sound_sequence_goToStep_lua(Cranked *cranked, SoundSequence sequence, int step, bool play) {
+-    // Todo
+-    sequence->time = step;
++    sequence->position = step;
++    if (play)
++        sequence->play();
+ }
+ 
+ static int playdate_sound_sequence_getCurrentStep_lua(Cranked *cranked, SoundSequence sequence) {
+-    return sequence->time;
++    return (int) sequence->position;
+ }
+ 
+-static void playdate_sound_sequence_setLoops_lua(Cranked *cranked, SoundSequence sequence, int startStep, int endStep, int loopCount) {
+-    sequence->loopStart = startStep;
+-    sequence->loopEnd = endStep;
+-    sequence->loops = loopCount;
++static void playdate_sound_sequence_setLoops_lua(Cranked *cranked, SoundSequence sequence, LuaVal arg1, LuaVal arg2, LuaVal arg3) {
++    sequence->loopsSet = true;
++    sequence->currentLoop = 0;
++    if (arg2.isNil() or (!arg1.isNil() and arg3.isNil() and !arg2.isNumeric())) { // setLoops(loopCount)
++        sequence->loopStart = 0;
++        sequence->loopEnd = 0;
++        sequence->loops = arg1.isNil() ? 0 : arg1.asInt();
++        return;
++    }
++    sequence->loopStart = arg1.asInt();
++    sequence->loopEnd = arg2.asInt();
++    sequence->loops = arg3.isNil() ? 0 : arg3.asInt();
+ }
+ 
+-static LuaRet playdate_sound_sequence_addTrack_lua(Cranked *cranked, SoundSequence sequence, SequenceTrack track) {
+-    // Todo
+-    return 0;
++static SequenceTrack playdate_sound_sequence_addTrack_lua(Cranked *cranked, SoundSequence sequence, LuaVal track) {
++    SequenceTrack added = track.isNil() ? cranked->heap.construct<SequenceTrack_32>(*cranked) : track.asUserdataObject<SequenceTrack>();
++    sequence->tracks.emplace_back(added);
++    return added;
+ }
+ 
+ static void playdate_sound_sequence_setTrackAtIndex_lua(Cranked *cranked, SoundSequence sequence, int n, SequenceTrack track) {
+-    // Todo
++    if (n >= 1)
++        playdate_sound_sequence_setTrackAtIndex(cranked, sequence, track, n - 1);
+ }
+ 
+ static SequenceTrack playdate_sound_sequence_getTrackAtIndex_lua(Cranked *cranked, SoundSequence sequence, int n) {
+-    // Todo
+-    return nullptr;
++    return n >= 1 and n <= (int) sequence->tracks.size() ? sequence->tracks[n - 1].get() : nullptr;
+ }
+ 
+ static SequenceTrack playdate_sound_track_new_lua(Cranked *cranked) {
+@@ -2705,79 +2920,130 @@ static void playdate_sound_track_gc_lua(Cranked *cranked, SequenceTrack track) {
+     track->dereference();
+ }
+ 
+-static void playdate_sound_track_addNote_lua(Cranked *cranked, SequenceTrack track, LuaVal arg1, LuaVal note, int length, LuaVal velocity) {
+-    // Todo
++static void addLuaNote(SequenceTrack track, LuaVal note) {
++    auto step = note.getField("step");
++    auto length = note.getField("length");
++    auto velocity = note.getField("velocity");
++    auto pitch = note.getField("note");
++    track->addNote(step->asInt(), length->isNil() ? 1 : length->asInt(), luaToMIDINote(pitch), velocity->isNil() ? 1 : velocity->asFloat());
++}
++
++static void playdate_sound_track_addNote_lua(Cranked *cranked, SequenceTrack track, LuaVal arg1, LuaVal note, LuaVal length, LuaVal velocity) {
++    if (arg1.isTable())
++        addLuaNote(track, arg1);
++    else
++        track->addNote(arg1.asInt(), length.isNil() ? 1 : length.asInt(), luaToMIDINote(note), velocity.isNil() ? 1 : velocity.asFloat());
+ }
+ 
+ static void playdate_sound_track_setNotes_lua(Cranked *cranked, SequenceTrack track, LuaVal list) {
+-    // Todo
++    track->notes.clear();
++    cranked->luaEngine.iterateArray(list, [&](LuaVal note) {
++        addLuaNote(track, note);
++        return false;
++    });
+ }
+ 
+-static LuaValRet playdate_sound_track_getNotes_lua(Cranked *cranked, SequenceTrack track, int step, LuaVal endStep) {
++static LuaValRet playdate_sound_track_getNotes_lua(Cranked *cranked, SequenceTrack track, LuaVal step, LuaVal endStep) {
++    auto context = cranked->getLuaContext();
+     auto table = pushTable(cranked);
+-    // Todo
++    uint32 from = step.isNil() ? 0 : step.asInt();
++    uint32 to = !endStep.isNil() ? endStep.asInt() : step.isNil() ? UINT32_MAX : from;
++    int n = 1;
++    for (auto &note : track->notes) {
++        if (note.step < from or note.step > to)
++            continue;
++        lua_createtable(context, 0, 4);
++        lua_pushinteger(context, note.step);
++        lua_setfield(context, -2, "step");
++        lua_pushnumber(context, note.note);
++        lua_setfield(context, -2, "note");
++        lua_pushinteger(context, note.length);
++        lua_setfield(context, -2, "length");
++        lua_pushnumber(context, note.velocity);
++        lua_setfield(context, -2, "velocity");
++        lua_seti(context, table.index, n++);
++    }
+     return table;
+ }
+ 
+ static int playdate_sound_track_getNotesActive_lua(Cranked *cranked, SequenceTrack track) {
+-    // Todo
+-    return 0;
++    return track->instrument ? track->instrument->activeVoiceCount() : 0;
+ }
+ 
+ static void playdate_sound_track_setInstrument_lua(Cranked *cranked, SequenceTrack track, LuaVal inst) {
+-    // Todo
++    if (inst.isNil()) {
++        track->instrument.reset();
++        return;
++    }
++    auto object = inst.asUserdataObject<NativeResource *>();
++    if (auto synth = dynamic_cast<Synth>(object)) { // Wrap a single synth in an instrument
++        auto instrument = cranked->audio.allocateSource<PDSynthInstrument_32>();
++        instrument->addVoice(synth, 0, 0, 0);
++        track->instrument = instrument;
++    } else
++        track->instrument = dynamic_cast<SynthInstrument>(object);
+ }
+ 
+-static void playdate_sound_track_getInstrument_lua(Cranked *cranked, SequenceTrack track) {
+-    // Todo
++static SynthInstrument playdate_sound_track_getInstrument_lua(Cranked *cranked, SequenceTrack track) {
++    return track->instrument;
+ }
+ 
+ static void playdate_sound_track_removeNote_lua(Cranked *cranked, SequenceTrack track, int step, LuaVal note) {
+-    // Todo
++    track->removeNote(step, luaToMIDINote(note));
+ }
+ 
+ static void playdate_sound_track_addControlSignal_lua(Cranked *cranked, SequenceTrack track, ControlSignal signal) {
+-    // Todo
++    track->controlSignals.emplace_back(signal);
+ }
+ 
+ static LuaValRet playdate_sound_track_getControlSignals_lua(Cranked *cranked, SequenceTrack track) {
+     auto table = pushTable(cranked);
+-    // Todo
++    int n = 1;
++    for (auto &signal : track->controlSignals) {
++        pushResource(cranked, signal.get());
++        lua_seti(cranked->getLuaContext(), table.index, n++);
++    }
+     return table;
+ }
+ 
+-static SynthInstrument playdate_sound_instrument_new_lua(Cranked *cranked, Synth synth) {
+-    // Todo
+-    return cranked->audio.allocateSource<PDSynthInstrument_32>();
++static SynthInstrument playdate_sound_instrument_new_lua(Cranked *cranked, LuaVal synth) {
++    auto instrument = cranked->audio.allocateSource<PDSynthInstrument_32>();
++    if (!synth.isNil())
++        instrument->addVoice(synth.asUserdataObject<Synth>(), 0, 0, 0);
++    return instrument;
+ }
+ 
+ static void playdate_sound_instrument_gc_lua(Cranked *cranked, SynthInstrument instrument) {
+     instrument->dereference();
+ }
+ 
+-static void playdate_sound_instrument_addVoice_lua(Cranked *cranked, SynthInstrument instrument, Synth voice, LuaVal note, LuaVal noteEnd, int transpose) {
+-    // Todo
++static void playdate_sound_instrument_addVoice_lua(Cranked *cranked, SynthInstrument instrument, Synth voice, LuaVal note, LuaVal noteEnd, LuaVal transpose) {
++    float start = note.isNil() ? 0 : luaToMIDINote(note);
++    float end = noteEnd.isNil() ? start : luaToMIDINote(noteEnd);
++    instrument->addVoice(voice, start, end, transpose.isNil() ? 0 : transpose.asFloat());
+ }
+ 
+-static void playdate_sound_instrument_playNote_lua(Cranked *cranked, SynthInstrument instrument, LuaVal frequency, LuaVal vel, int length, float when) {
+-    // Todo
++static Synth playdate_sound_instrument_playNote_lua(Cranked *cranked, SynthInstrument instrument, LuaVal frequency, LuaVal vel, LuaVal length, LuaVal when) {
++    return instrument->playNote(noteFromFrequency(luaToFrequency(frequency)), vel.isNil() ? 1 : vel.asFloat(), luaToLength(length), luaToSoundTime(cranked, when));
+ }
+ 
+-static void playdate_sound_instrument_playMIDINote_lua(Cranked *cranked, SynthInstrument instrument, LuaVal note, LuaVal vel, int length, float when) {
+-    // Todo
++static Synth playdate_sound_instrument_playMIDINote_lua(Cranked *cranked, SynthInstrument instrument, LuaVal note, LuaVal vel, LuaVal length, LuaVal when) {
++    return instrument->playNote(luaToMIDINote(note), vel.isNil() ? 1 : vel.asFloat(), luaToLength(length), luaToSoundTime(cranked, when));
+ }
+ 
+-static void playdate_sound_instrument_noteOff_lua(Cranked *cranked, SynthInstrument instrument, LuaVal note, float when) {
+-    // Todo
++static void playdate_sound_instrument_noteOff_lua(Cranked *cranked, SynthInstrument instrument, LuaVal note, LuaVal when) {
++    instrument->noteOff(luaToMIDINote(note), luaToSoundTime(cranked, when));
+ }
+ 
+-static void playdate_sound_instrument_setVolume_lua(Cranked *cranked, SynthInstrument instrument, LuaVal left, LuaVal right) {
+-    // Todo
++static void playdate_sound_instrument_setVolume_lua(Cranked *cranked, SynthInstrument instrument, float left, LuaVal right) {
++    instrument->leftVolume = clamp(left, 0.0f, 1.0f);
++    instrument->rightVolume = right.isNil() ? instrument->leftVolume : clamp(right.asFloat(), 0.0f, 1.0f);
+ }
+ 
+ static LuaRet playdate_sound_instrument_getVolume_lua(Cranked *cranked, SynthInstrument instrument) {
+-    // Todo
+-    return 0;
++    lua_pushnumber(cranked->getLuaContext(), instrument->leftVolume);
++    lua_pushnumber(cranked->getLuaContext(), instrument->rightVolume);
++    return 2;
+ }
+ 
+ static ControlSignal playdate_sound_controlsignal_new_lua(Cranked *cranked) {
+@@ -2788,26 +3054,30 @@ static void playdate_sound_controlsignal_gc_lua(Cranked *cranked, ControlSignal
+     signal->dereference();
+ }
+ 
+-static void playdate_sound_controlsignal_addEvent_lua(Cranked *cranked, ControlSignal signal, LuaVal arg1, LuaVal value, bool interpolate) {
+-    // Todo
++static void playdate_sound_controlsignal_addEvent_lua(Cranked *cranked, ControlSignal signal, LuaVal arg1, LuaVal value, LuaVal interpolate) {
++    if (arg1.isTable()) {
++        auto step = arg1.getField("step");
++        auto val = arg1.getField("value");
++        auto interp = arg1.getField("interpolate");
++        signal->events.insert({step->asInt(), {val->asFloat(), interp->isBool() and interp->asBool()}});
++    } else
++        signal->events.insert({arg1.asInt(), {value.asFloat(), interpolate.isBool() and interpolate.asBool()}});
+ }
+ 
+ static void playdate_sound_controlsignal_clearEvents_lua(Cranked *cranked, ControlSignal signal) {
+-    // Todo
++    signal->events.clear();
+ }
+ 
+-static int playdate_sound_controlsignal_setControllerType_lua(Cranked *cranked, ControlSignal signal) {
+-    // Todo
+-    return 0;
++static void playdate_sound_controlsignal_setControllerType_lua(Cranked *cranked, ControlSignal signal, int controller) {
++    signal->controllerNumber = controller;
+ }
+ 
+-static void playdate_sound_controlsignal_getControllerType_lua(Cranked *cranked, ControlSignal signal) {
+-    // Todo
++static int playdate_sound_controlsignal_getControllerType_lua(Cranked *cranked, ControlSignal signal) {
++    return signal->controllerNumber;
+ }
+ 
+ static float playdate_sound_controlsignal_getValue_lua(Cranked *cranked, ControlSignal signal) {
+-    // Todo
+-    return 0;
++    return signal->getValue();
+ }
+ 
+ static void playdate_sound_micinput_recordToSample_lua(Cranked *cranked) {
+@@ -2847,7 +3117,7 @@ void LuaEngine::registerLuaGlobals() {
+     { // No idea why this isn't on playdate API table
+         auto json = LuaApiHelper(getContext(), "json", true);
+         json.setWrappedFunction<json_decode_lua>("decode");
+-        json.setWrappedFunction<json_decodeFile_lua>("decodeFile");
++        json.setWrappedFunction<json_decodeFile_path_lua>("decodeFile");
+         json.setWrappedFunction<json_encode_lua>("encode");
+         json.setWrappedFunction<json_encodePretty_lua>("encodePretty");
+         json.setWrappedFunction<json_encodeToFile_lua>("encodeToFile");
+@@ -3448,7 +3718,7 @@ void LuaEngine::registerLuaGlobals() {
+             sound.setWrappedFunction<playdate_sound_removeEffect_lua>("removeEffect");
+             sound.setWrappedFunction<playdate_sound_getHeadphoneState_lua>("getHeadphoneState");
+             sound.setWrappedFunction<playdate_sound_setOutputsActive>("setOutputsActive");
+-            sound.setWrappedFunction<playdate_sound_getCurrentTime>("getCurrentTime");
++            sound.setWrappedFunction<playdate_sound_getCurrentTime_lua>("getCurrentTime");
+             sound.setWrappedFunction<playdate_sound_resetTime_lua>("resetTime");
+ 
+             {
+@@ -3712,7 +3982,7 @@ void LuaEngine::registerLuaGlobals() {
+                 delayLineTap.setSelfIndex();
+                 delayLineTap.setString("__name", "playdate.sound.delaylinetap");
+                 delayLineTap.setWrappedFunction<playdate_sound_delaylinetap_gc_lua>("__gc");
+-                delayLineTap.setWrappedFunction<playdate_sound_effect_delayline_setTapDelay>("setDelay");
++                delayLineTap.setWrappedFunction<playdate_sound_delaylinetap_setDelay_lua>("setDelay");
+                 delayLineTap.setWrappedFunction<playdate_sound_effect_delayline_setTapDelayModulator>("setDelayMod");
+                 delayLineTap.setWrappedFunction<playdate_sound_delaylinetap_setVolume_lua>("setVolume");
+                 delayLineTap.setWrappedFunction<playdate_sound_delaylinetap_getVolume_lua>("getVolume");
+diff --git a/core/LuaRuntime.hpp b/core/LuaRuntime.hpp
+index b665f7a..716ae1a 100644
+--- a/core/LuaRuntime.hpp
++++ b/core/LuaRuntime.hpp
+@@ -238,11 +238,17 @@ namespace cranked {
+         using F = FunctionTypeHelper<decltype(Func)>;
+         constexpr int ArgCount = F::ArgCount != 0 and is_type_listed<typename F::template NthArg<0>, Cranked *, lua_State *> ? F::ArgCount - 1 : F::ArgCount;
+         using Wrapper = LuaNativeWrapperHelper<Func, typename F::ArgTypes, make_integer_sequence<int, ArgCount>>;
+-        if constexpr (is_same_v<typename F::RetType, void>) {
+-            Wrapper::call(luaContext);
+-            return 0;
+-        } else
+-            return luaNativeWrapperReturn(luaContext, Wrapper::call(luaContext));
++        string error;
++        try {
++            if constexpr (is_same_v<typename F::RetType, void>) {
++                Wrapper::call(luaContext);
++                return 0;
++            } else
++                return luaNativeWrapperReturn(luaContext, Wrapper::call(luaContext));
++        } catch (exception &ex) { // Turn into a Lua error, keeping the message (Lua errors themselves aren't std::exceptions)
++            error = ex.what();
++        }
++        return luaL_error(luaContext, "%s", error.c_str());
+     }
+ 
+     /**
+diff --git a/core/Rom.cpp b/core/Rom.cpp
+index ffea156..693aff3 100644
+--- a/core/Rom.cpp
++++ b/core/Rom.cpp
+@@ -87,25 +87,25 @@ void Rom::load() {
+     if (loaded)
+         return;
+ 
+-    if (zip)
+-        zip->open();
+-
+-    vector<uint8> pdzData;
+-    try {
+-        if (zip and zip->hasEntry("main.pdz") or !zip and exists(path / "main.pdz"))
+-            pdzData = readRomFile("main.pdz");
+-    } catch (exception &) {}
+-    if (!pdzData.empty())
+-        pdzFiles = loadPDZ(pdzData);
+-
+-    for (auto &file : pdzFiles)
+-        if (file.type == FileType::LUAC) {
+-            hasLua = true;
+-            break;
+-        }
+-
+     if (zip) {
++        zip->open();
++        // Archives may contain the bundle directly or a single `.pdx` directory
++        string prefix;
++        if (!zip->hasEntry("main.pdz") and !zip->hasEntry("pdxinfo") and !zip->hasEntry("pdex.bin"))
++            for (auto &entry : zip->getEntries()) {
++                auto name = entry.getName();
++                for (auto marker : {".pdx/main.pdz", ".pdx/pdxinfo", ".pdx/pdex.bin"})
++                    if (name.ends_with(marker) and name.find('/') == name.size() - strlen(marker) + 4) {
++                        prefix = name.substr(0, name.size() - strlen(marker) + 5);
++                        break;
++                    }
++                if (!prefix.empty())
++                    break;
++            }
+         for (auto &entry : zip->getEntries()) { // Preload zip entry data, to avoid having to abstract into common file-type API
++            auto name = entry.getName();
++            if (!name.starts_with(prefix) or name.size() == prefix.size())
++                continue;
+             vector<uint8> data;
+             if (entry.isFile()) {
+                 data.resize(entry.getSize());
+@@ -114,8 +114,8 @@ void Rom::load() {
+                 delete[] (char *) zipData;
+             }
+             outerFiles.emplace_back(File{
+-                    .name = normalizePath(entry.getName()),
+-                    .type = getFileType(data.data()),
++                    .name = normalizePath(name.substr(prefix.size())),
++                    .type = data.size() >= 12 ? getFileType(data.data()) : FileType::UNKNOWN,
+                     .isDir = entry.isDirectory(),
+                     .size = (uint32) entry.getSize(),
+                     .extra = 0,
+@@ -123,7 +123,23 @@ void Rom::load() {
+                     .modTime = entry.getDate(),
+             });
+         }
+-    } else {
++    }
++
++    vector<uint8> pdzData;
++    try {
++        if (zip ? findRomFile("main.pdz") != nullptr : exists(path / "main.pdz"))
++            pdzData = readRomFile("main.pdz");
++    } catch (exception &) {}
++    if (!pdzData.empty())
++        pdzFiles = loadPDZ(pdzData);
++
++    for (auto &file : pdzFiles)
++        if (file.type == FileType::LUAC) {
++            hasLua = true;
++            break;
++        }
++
++    if (!zip) {
+         for (auto &entry : fs::recursive_directory_iterator(path)) {
+             auto type = FileType::UNKNOWN;
+             if (!entry.is_directory())
+@@ -206,22 +222,27 @@ vector<uint8> Rom::readRomFile(string name, const string &extension, const vecto
+             break;
+         }
+     }
++    string baseName = name; // PDZ entries are stored without extension
+     if (!extension.empty() and not name.ends_with(extension))
+         name += extension;
+     if (auto file = findSystemFile(name))
+         return file->data;
+     for (auto &file : pdzFiles)
+-        if (file.name == name)
+-            return file.data;
++        if (file.name == name or (file.name == baseName and file.type != FileType::LUAC)) {
++            if (file.type != FileType::PDA)
++                return file.data;
++            vector<uint8> data(16 + file.data.size()); // Audio header word is stored separately in PDZ
++            memcpy(data.data(), AUDIO_MAGIC, strlen(AUDIO_MAGIC));
++            memcpy(data.data() + 12, &file.extra, 4);
++            memcpy(data.data() + 16, file.data.data(), file.data.size());
++            return data;
++        }
+     vector<uint8> data;
+     if (zip) {
+-        auto entry = zip->getEntry(name);
+-        if (entry.isNull())
+-            throw CrankedError("No such file: " + name);
+-        data.resize(entry.getSize());
+-        auto zipData = entry.readAsBinary();
+-        memcpy(data.data(), zipData, data.size());
+-        delete[] (char *) zipData;
++        for (auto &file : outerFiles)
++            if (file.name == name and !file.isDir)
++                return file.data;
++        throw CrankedError("No such file: " + name);
+     } else
+         data = readFileData((path / name).string());
+     return data;
+@@ -241,28 +262,34 @@ Rom::File *Rom::findRomFile(string name) {
+ }
+ 
+ vector<string> Rom::listRomFiles(string base, bool recursive) {
++    // Names relative to `base`, directories end with '/' (Zip archives may not have explicit directory entries)
+     vector<string> files;
+     base = normalizePath(base);
+-    vector<string> collectedDirs;
++    string prefix = base.empty() or base.ends_with('/') ? base : base + "/";
+     for (auto &file : outerFiles) {
+-        if (!file.name.starts_with(base))
++        if (!file.name.starts_with(prefix) or file.name.size() == prefix.size())
+             continue;
+-        bool nested = false;
++        string relative = file.name.substr(prefix.size()) + (file.isDir and !file.name.ends_with('/') ? "/" : "");
+         if (!recursive)
+-            for (auto &dir : collectedDirs)
+-                if (file.name.starts_with(dir)) { // Todo: Improve with std::filesystem
+-                    nested = true;
+-                    break;
+-                }
+-        if (nested)
+-            continue;
+-        files.emplace_back(file.name + (file.isDir and !file.name.ends_with("/") ? "/" : ""));
+-        if (file.isDir)
+-            collectedDirs.emplace_back(file.name);
++            if (auto slash = relative.find('/'); slash != string::npos)
++                relative.resize(slash + 1);
++        if (find(files.begin(), files.end(), relative) == files.end())
++            files.emplace_back(relative);
+     }
+     return files;
+ }
+ 
++bool Rom::isRomDirectory(string path) {
++    path = normalizePath(path);
++    if (path.empty())
++        return true;
++    string prefix = path.ends_with('/') ? path : path + "/";
++    for (auto &file : outerFiles)
++        if (file.name.starts_with(prefix) or (file.isDir and file.name == path))
++            return true;
++    return false;
++}
++
+ vector<Rom::File> Rom::loadPDZ(const vector<uint8> &data) {
+     vector<File> files;
+     if (data.size() <= strlen(PDZ_MAGIC) or strcmp(PDZ_MAGIC, (char *) data.data()) != 0)
+@@ -447,11 +474,11 @@ Rom::StringTable Rom::readStringTable(const uint8 *data, size_t dataSize) {
+ }
+ 
+ Rom::Audio Rom::readAudio(const uint8 *data, size_t dataSize) {
+-    if (strcmp(AUDIO_MAGIC, (char *) data) != 0)
++    if (dataSize < 16 or memcmp(AUDIO_MAGIC, data, strlen(AUDIO_MAGIC)) != 0)
+         throw CrankedError("Bad audio magic");
+     auto headerWord = readUint32LE(data + 12);
+-    auto sampleRate = headerWord >> 8;
+-    auto soundFormat = SoundFormat(headerWord & 0xFF);
++    auto sampleRate = headerWord & 0xFFFFFF;
++    auto soundFormat = SoundFormat(headerWord >> 24);
+     bool stereo = soundFormat == SoundFormat::Stereo8bit or soundFormat == SoundFormat::Stereo16bit or soundFormat == SoundFormat::StereoADPCM;
+     auto audioDataSize = dataSize - 16;
+     Audio audio {.soundFormat = soundFormat, .sampleRate = sampleRate};
+@@ -461,7 +488,7 @@ Rom::Audio Rom::readAudio(const uint8 *data, size_t dataSize) {
+         auto samples = audioDataSize;
+         audio.samples.resize(samples);
+         for (int i = 0; i < samples; i++)
+-            audio.samples[i] = (int16) (((int) bit_cast<int8>(data[16 + i]) - 0x80) << 8); // Todo: Verify conversion
++            audio.samples[i] = (int16) (bit_cast<int8>(data[16 + i]) * 256);
+     } else if (soundFormat == SoundFormat::Mono16bit or soundFormat == SoundFormat::Stereo16bit) {
+         auto samples = audioDataSize / 2;
+         audio.samples.resize(samples);
+@@ -486,50 +513,57 @@ Rom::Audio Rom::readAudio(const uint8 *data, size_t dataSize) {
+                 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794,
+                 32767,
+         };
++        // Header word is followed by the block size, blocks start with a 4 byte header per channel (IMA ADPCM like WAV)
+         auto blockSize = readUint16LE(data + 16);
+-        auto blocks = audioDataSize / blockSize;
+-        auto samplesPerBlock = (blockSize - (stereo ? 8 : 4)) * 2; // 4 byte header per-channel, 4-bits per sample
+-        auto samples = blocks * samplesPerBlock;
+-        audio.samples.resize(samples);
+-        for (int i = 0; i < blocks; i++) {
+-            int predictorLeft{}, predictorRight{};
+-            int stepIndexLeft{}, stepIndexRight{};
+-            int stepLeft{}, stepRight{};
+-            auto blockData = data + 16 + blockSize * i;
+-            predictorLeft = readUint16LE(blockData);
+-            blockData += 2;
+-            stepIndexLeft = blockData[0];
+-            blockData += 2; // Last byte is zero
+-            if (stereo) {
+-                predictorRight = readUint16LE(blockData);
+-                blockData += 2;
+-                stepIndexRight = blockData[0];
+-                blockData += 2;
++        int channels = stereo ? 2 : 1;
++        if (blockSize <= 4 * channels)
++            throw CrankedError("Bad ADPCM block size");
++        auto blocksData = data + 18;
++        size_t blocksSize = dataSize - 18;
++        for (size_t offset = 0; offset < blocksSize; offset += blockSize) {
++            auto block = blocksData + offset;
++            size_t size = min((size_t) blockSize, blocksSize - offset);
++            if (size <= (size_t) 4 * channels)
++                break;
++            int predictor[2]{}, stepIndex[2]{};
++            for (int c = 0; c < channels; c++) {
++                predictor[c] = bit_cast<int16>(readUint16LE(block + c * 4));
++                stepIndex[c] = min((int) block[c * 4 + 2], 88);
++                audio.samples.push_back((int16) predictor[c]);
+             }
+-            for (int j = 0; j < samplesPerBlock / 2; j++) {
+-                auto decodeSample = [](uint8 sample, int &predictor, int &stepIndex, int &step){
+-                    int difference = 0;
+-                    if (sample & 0x4)
+-                        difference += step;
+-                    if (sample & 0x2)
+-                        difference += step >> 1;
+-                    if (sample & 0x1)
+-                        difference += step >> 2;
+-                    difference += step >> 3;
+-                    if (sample & 0x8)
+-                        difference = -difference;
+-                    predictor += difference;
+-                    predictor = max(min(predictor, 32767), -32767);
+-                    stepIndex += IMA_INDEX_TABLE[sample];
+-                    stepIndex = max(min(stepIndex, 88), 0);
+-                    step = IMA_STEP_TABLE[stepIndex];
+-                    return (int16) predictor;
+-                };
+-                auto sample = *(blockData++);
+-                auto first = sample >> 4;
+-                auto second = sample & 0xF;
+-                audio.samples[samplesPerBlock * i + j * 2] = decodeSample(first, predictorLeft, stepIndexLeft, stepLeft);
+-                audio.samples[samplesPerBlock * i + j * 2 + 1] = stereo ? decodeSample(second, predictorRight, stepIndexRight, stepRight) : decodeSample(second, predictorLeft, stepIndexLeft, stepLeft);
++            auto decode = [&](int nibble, int c) {
++                int step = IMA_STEP_TABLE[stepIndex[c]];
++                int difference = step >> 3;
++                if (nibble & 0x4)
++                    difference += step;
++                if (nibble & 0x2)
++                    difference += step >> 1;
++                if (nibble & 0x1)
++                    difference += step >> 2;
++                predictor[c] = clamp(nibble & 0x8 ? predictor[c] - difference : predictor[c] + difference, -32768, 32767);
++                stepIndex[c] = clamp(stepIndex[c] + IMA_INDEX_TABLE[nibble], 0, 88);
++                return (int16) predictor[c];
++            };
++            auto samples = block + 4 * channels;
++            size_t count = size - 4 * channels;
++            if (!stereo) {
++                for (size_t i = 0; i < count; i++) { // Low nibble first
++                    audio.samples.push_back(decode(samples[i] & 0xF, 0));
++                    audio.samples.push_back(decode(samples[i] >> 4, 0));
++                }
++            } else { // Todo: Untested, assumes WAV layout of alternating 4 byte (8 sample) chunks per channel
++                for (size_t chunk = 0; chunk + 8 <= count; chunk += 8) {
++                    int16 decoded[2][8];
++                    for (int c = 0; c < 2; c++)
++                        for (int i = 0; i < 4; i++) {
++                            decoded[c][i * 2] = decode(samples[chunk + c * 4 + i] & 0xF, c);
++                            decoded[c][i * 2 + 1] = decode(samples[chunk + c * 4 + i] >> 4, c);
++                        }
++                    for (int i = 0; i < 8; i++) {
++                        audio.samples.push_back(decoded[0][i]);
++                        audio.samples.push_back(decoded[1][i]);
++                    }
++                }
+             }
+         }
+     }
+@@ -537,8 +571,16 @@ Rom::Audio Rom::readAudio(const uint8 *data, size_t dataSize) {
+ }
+ 
+ Rom::Image Rom::readImage(const uint8 *data, size_t dataSize) {
+-    if (strcmp(IMAGE_MAGIC, (char *) data) != 0)
+-        throw CrankedError("Bad image magic");
++    if (dataSize < strlen(IMAGE_MAGIC) + 1 or strcmp(IMAGE_MAGIC, (char *) data) != 0) {
++        // Images imported into main.pdz are stored as a bare cell without file header
++        if (dataSize < 16)
++            throw CrankedError("Bad image magic");
++        Image image{};
++        image.cell = readImageCell(data);
++        image.width = image.cell.width;
++        image.height = image.cell.height;
++        return image;
++    }
+     auto flags = readUint32LE(&data[12]);
+     bool compressed = flags & 0x80000000;
+     const uint8 *imageData;
+@@ -592,55 +634,46 @@ Rom::ImageTable Rom::readImageTable(const uint8 *data, size_t dataSize) {
+ }
+ 
+ Rom::Video Rom::readVideo(const uint8 *data, size_t dataSize) {
+-    if (strcmp(VIDEO_MAGIC, (char *) data) != 0)
++    if (dataSize < 28 or strcmp(VIDEO_MAGIC, (char *) data) != 0)
+         throw CrankedError("Bad video magic");
+-    data += 16; // Previous 32-bit word is reserved
+-    auto frameCount = readUint16LE(data);
+-    data += 4; // Previous 16-bit word is reserved
+-    auto framerate = bit_cast<float>(readUint32LE(data));
+-    auto width = readUint16LE(data + 4);
+-    auto height = readUint16LE(data + 6);
+-    data += 8;
++    auto frameCount = readUint16LE(data + 16);
++    auto framerate = bit_cast<float>(readUint32LE(data + 20));
++    auto width = readUint16LE(data + 24);
++    auto height = readUint16LE(data + 26);
++    // Frame table has an extra entry for the end, each entry is (offset << 2) | type, frames are zlib compressed
+     enum class FrameType { Empty, I, P, Combined };
+-    struct FrameHeader {
+-        uint32 offset;
+-        FrameType type;
++    size_t frameDataStart = 28 + (frameCount + 1) * 4;
++    if (frameDataStart > dataSize)
++        throw CrankedError("Bad video frame table");
++    auto stride = (width + 7) / 8;
++    auto readFrame = [&](const uint8 *compressed, size_t size) {
++        auto bits = decompressData(compressed, size, stride * height);
++        vector<uint8> frame(width * height);
++        for (int y = 0; y < height; y++)
++            for (int x = 0; x < width; x++)
++                frame[y * width + x] = (uint8) (bool) (bits[y * stride + x / 8] & (1 << (7 - x % 8)));
++        return frame;
+     };
+-    vector<FrameHeader> headers(frameCount);
+-    for (int i = 0; i < frameCount; i++) {
+-        auto value = readUint32LE(data);
+-        headers[i].offset = value >> 2;
+-        headers[i].type = FrameType(value & 0x3);
+-        data += 4;
+-    }
+     Video video {.framerate = framerate, .width = width, .height = height};
++    video.frames.resize(frameCount);
+     for (int i = 0; i < frameCount; i++) {
+-        auto frameData = data + headers[i].offset;
+-        auto type = headers[i].type;
+-        auto readFrame = [&](const uint8 *data){
+-            vector<uint8> frame(width * height);
+-            auto stride = (int) ceil(width / 8.0);
+-            for (int y = 0; y < height; y++)
+-                for (int x = 0; x < width; x++)
+-                    frame[y * width + x] = (uint8) (bool) (data[y * stride + x / 8] & (1 << (7 - x % 8)));
+-            return frame;
+-        };
+-        if (type == FrameType::I) {
+-            video.frames[i] = readFrame(frameData);
+-        } else if (type == FrameType::P) {
+-            auto &previous = video.frames[i - 1];
+-            auto frame = readFrame(frameData);
+-            for (int j = 0; j < frame.size(); i++)
+-                frame[j] ^= previous[j];
+-            video.frames[i] = frame;
+-        } else if (type == FrameType::Combined) {
+-            auto iFrameLength = readUint16LE(frameData);
+-            auto iFrame = readFrame(frameData + 2);
+-            auto pFrame = readFrame(frameData + 2 + iFrameLength);
+-            for (int j = 0; j < iFrame.size(); i++)
+-                iFrame[j] ^= pFrame[j];
+-            video.frames[i] = iFrame;
+-        }
++        auto entry = readUint32LE(data + 28 + i * 4);
++        size_t start = frameDataStart + (entry >> 2), end = frameDataStart + (readUint32LE(data + 32 + i * 4) >> 2);
++        if (end > dataSize or end < start)
++            throw CrankedError("Bad video frame offset");
++        auto type = FrameType(entry & 0x3);
++        auto &frame = video.frames[i];
++        if (type == FrameType::I)
++            frame = readFrame(data + start, end - start);
++        else if (type == FrameType::P or type == FrameType::Combined) { // Todo: Untested, P frames are XOR'd with the previous frame
++            size_t offset = type == FrameType::Combined ? 2 : 0;
++            size_t iLength = type == FrameType::Combined ? readUint16LE(data + start) : 0;
++            auto base = type == FrameType::Combined ? readFrame(data + start + 2, iLength) : (i > 0 ? video.frames[i - 1] : vector<uint8>(width * height));
++            frame = readFrame(data + start + offset + iLength, end - start - offset - iLength);
++            for (size_t j = 0; j < frame.size(); j++)
++                frame[j] ^= base[j];
++        } else
++            frame = i > 0 ? video.frames[i - 1] : vector<uint8>(width * height);
+     }
+     return video;
+ }
+diff --git a/core/Rom.hpp b/core/Rom.hpp
+index 0314ac2..4550728 100644
+--- a/core/Rom.hpp
++++ b/core/Rom.hpp
+@@ -106,6 +106,8 @@ namespace cranked {
+ 
+         File *findRomFile(string name);
+ 
++        bool isRomDirectory(string path);
++
+         vector<string> listRomFiles(string base, bool recursive); // Doesn't include PDZ contents
+ 
+         const char *getManifestString(const string &name) {
+@@ -188,8 +190,11 @@ namespace cranked {
+             return readImage(data.data(), data.size());
+         }
+ 
+-        ImageTable getImageTable(const string &name) {
+-            auto data = readRomFile(name, ".pdt");
++        ImageTable getImageTable(string name) {
++            // Source names like `name-table-16-16.png` are compiled to `name.pdt`
++            static const regex tableSuffix("-table-\\d+-\\d+(\\.(png|gif))?$");
++            name = regex_replace(name, tableSuffix, "");
++            auto data = readRomFile(name, ".pdt", { ".gif", ".png" });
+             return readImageTable(data.data(), data.size());
+         }
+ 
+diff --git a/core/Runtime.cpp b/core/Runtime.cpp
+index e6f8222..5bd7a17 100644
+--- a/core/Runtime.cpp
++++ b/core/Runtime.cpp
+@@ -15,7 +15,8 @@ VideoPlayer cranked::playdate_video_loadVideo(Cranked *cranked, uint8 *path) {
+ }
+ 
+ void cranked::playdate_video_freePlayer(Cranked *cranked, VideoPlayer p) {
+-    p->dereference();
++    if (p)
++        p->dereference();
+ }
+ 
+ int32 cranked::playdate_video_setContext(Cranked *cranked, VideoPlayer p, Bitmap context) {
+@@ -88,11 +89,12 @@ void cranked::playdate_graphics_setDrawOffset(Cranked *cranked, int32 dx, int32
+ }
+ 
+ void cranked::playdate_graphics_setClipRect(Cranked *cranked, int32 x, int32 y, int32 width, int32 height) {
+-    cranked->graphics.getContext().clipRect = {x, y, width, height};
++    auto &context = cranked->graphics.getContext();
++    context.clipRect = IntRect{x, y, width, height} + context.drawOffset; // Stored in screen space
+ }
+ 
+ void cranked::playdate_graphics_clearClipRect(Cranked *cranked) {
+-    cranked->graphics.getContext().clipRect = {};
++    cranked->graphics.getContext().clipRect = {0, 0, DISPLAY_WIDTH, DISPLAY_HEIGHT};
+ }
+ 
+ void cranked::playdate_graphics_setLineCapStyle(Cranked *cranked, int32 endCapStyle) {
+@@ -164,7 +166,8 @@ Bitmap cranked::playdate_graphics_newBitmap(Cranked *cranked, int32 width, int32
+ }
+ 
+ void cranked::playdate_graphics_freeBitmap(Cranked *cranked, Bitmap ptr) {
+-    ptr->dereference();
++    if (ptr)
++        ptr->dereference();
+ }
+ 
+ Bitmap cranked::playdate_graphics_loadBitmap(Cranked *cranked, uint8 *path, cref_t *outerr) {
+@@ -223,7 +226,8 @@ BitmapTable cranked::playdate_graphics_newBitmapTable(Cranked *cranked, int32 co
+ }
+ 
+ void cranked::playdate_graphics_freeBitmapTable(Cranked *cranked, BitmapTable table) {
+-    table->dereference();
++    if (table)
++        table->dereference();
+ }
+ 
+ BitmapTable cranked::playdate_graphics_loadBitmapTable(Cranked *cranked, uint8 *path, cref_t *outerr) {
+@@ -414,7 +418,8 @@ TileMap cranked::playdate_tilemap_newTilemap(Cranked *cranked) {
+ }
+ 
+ void cranked::playdate_tilemap_freeTilemap(Cranked *cranked, TileMap tilemap) {
+-    tilemap->dereference();
++    if (tilemap)
++        tilemap->dereference();
+ }
+ 
+ void cranked::playdate_tilemap_setImageTable(Cranked *cranked, TileMap tilemap, BitmapTable table) {
+@@ -475,7 +480,8 @@ StreamPlayer cranked::playdate_videostream_newPlayer(Cranked *cranked) {
+ }
+ 
+ void cranked::playdate_videostream_freePlayer(Cranked *cranked, StreamPlayer player) {
+-    player->dereference();
++    if (player)
++        player->dereference();
+ }
+ 
+ void cranked::playdate_videostream_setBufferSize(Cranked *cranked, StreamPlayer player, int32 video, int32 audio) {
+@@ -1795,8 +1801,7 @@ void cranked::playdate_sprite_drawSprites(Cranked *cranked) {
+ }
+ 
+ void cranked::playdate_sprite_updateAndDrawSprites(Cranked *cranked) {
+-    cranked->graphics.updateSprites();
+-    cranked->graphics.drawSprites();
++    cranked->graphics.updateAndDrawSprites();
+ }
+ 
+ Sprite cranked::playdate_sprite_newSprite(Cranked *cranked) {
+@@ -1805,7 +1810,8 @@ Sprite cranked::playdate_sprite_newSprite(Cranked *cranked) {
+ 
+ void cranked::playdate_sprite_freeSprite(Cranked *cranked, Sprite sprite) {
+     cranked->graphics.removeSpriteFromDrawList(sprite); // Just in case, allow deletion
+-    sprite->dereference();
++    if (sprite)
++        sprite->dereference();
+ }
+ 
+ Sprite cranked::playdate_sprite_copy(Cranked *cranked, Sprite sprite) {
+@@ -2152,12 +2158,12 @@ FilePlayer cranked::playdate_sound_fileplayer_newPlayer(Cranked *cranked) {
+ }
+ 
+ void cranked::playdate_sound_fileplayer_freePlayer(Cranked *cranked, FilePlayer player) {
+-    player->dereference();
++    if (player)
++        player->dereference();
+ }
+ 
+ int32 cranked::playdate_sound_fileplayer_loadIntoPlayer(Cranked *cranked, FilePlayer player, uint8 *path) {
+-    // Todo
+-    return 0;
++    return player->load((const char *) path);
+ }
+ 
+ void cranked::playdate_sound_fileplayer_setBufferLength(Cranked *cranked, FilePlayer player, float bufferLen) {
+@@ -2165,8 +2171,12 @@ void cranked::playdate_sound_fileplayer_setBufferLength(Cranked *cranked, FilePl
+ }
+ 
+ int32 cranked::playdate_sound_fileplayer_play(Cranked *cranked, FilePlayer player, int32 repeat) {
+-    // Todo
+-    return 0;
++    if (!player->getSample())
++        return false;
++    player->playing = true;
++    player->paused = false;
++    player->repeat = repeat;
++    return true;
+ }
+ 
+ int32 cranked::playdate_sound_fileplayer_isPlaying(Cranked *cranked, FilePlayer player) {
+@@ -2179,7 +2189,7 @@ void cranked::playdate_sound_fileplayer_pause(Cranked *cranked, FilePlayer playe
+ 
+ void cranked::playdate_sound_fileplayer_stop(Cranked *cranked, FilePlayer player) {
+     player->playing = false;
+-    player->sampleOffset = 0;
++    player->position = 0;
+ }
+ 
+ void cranked::playdate_sound_fileplayer_setVolume(Cranked *cranked, FilePlayer player, float left, float right) {
+@@ -2195,11 +2205,11 @@ void cranked::playdate_sound_fileplayer_getVolume(Cranked *cranked, FilePlayer p
+ }
+ 
+ float cranked::playdate_sound_fileplayer_getLength(Cranked *cranked, FilePlayer player) {
+-    return player->file ? soundFramesToSeconds((int) player->file->romData->size()) : 0;
++    return player->getSample() ? player->getSample()->length() : 0;
+ }
+ 
+ void cranked::playdate_sound_fileplayer_setOffset(Cranked *cranked, FilePlayer player, float offset) {
+-    // Todo
++    player->position = player->getSample() ? offset * player->getSample()->sampleRate : 0;
+ }
+ 
+ void cranked::playdate_sound_fileplayer_setRate(Cranked *cranked, FilePlayer player, float rate) {
+@@ -2207,8 +2217,9 @@ void cranked::playdate_sound_fileplayer_setRate(Cranked *cranked, FilePlayer pla
+ }
+ 
+ void cranked::playdate_sound_fileplayer_setLoopRange(Cranked *cranked, FilePlayer player, float start, float end) {
+-    player->loopStart = soundFramesFromSeconds(start);
+-    player->loopEnd = soundFramesFromSeconds(end);
++    float rate = player->getSample() ? (float) player->getSample()->sampleRate : AUDIO_SAMPLING_RATE;
++    player->loopStart = (int) (start * rate);
++    player->loopEnd = (int) (end * rate);
+ }
+ 
+ int32 cranked::playdate_sound_fileplayer_didUnderrun(Cranked *cranked, FilePlayer player) {
+@@ -2226,7 +2237,7 @@ void cranked::playdate_sound_fileplayer_setLoopCallback(Cranked *cranked, FilePl
+ }
+ 
+ float cranked::playdate_sound_fileplayer_getOffset(Cranked *cranked, FilePlayer player) {
+-    return soundFramesToSeconds(player->sampleOffset);
++    return player->getSample() and player->getSample()->sampleRate ? (float) (player->position / player->getSample()->sampleRate) : 0;
+ }
+ 
+ float cranked::playdate_sound_fileplayer_getRate(Cranked *cranked, FilePlayer player) {
+@@ -2237,7 +2248,17 @@ void cranked::playdate_sound_fileplayer_setStopOnUnderrun(Cranked *cranked, File
+     player->stopOnUnderrun = flag;
+ }
+ void cranked::playdate_sound_fileplayer_fadeVolume(Cranked *cranked, FilePlayer player, float left, float right, int32 len, cref_t finishCallback, void *userdata) {
+-    // Todo (userdata was added in VERSION_2_4_1, otherwise use 0)
++    player->leftFadeTarget = left;
++    player->rightFadeTarget = right;
++    player->leftFadeSpeed = len > 0 ? (left - player->leftVolume) / (float) len : 0;
++    player->rightFadeSpeed = len > 0 ? (right - player->rightVolume) / (float) len : 0;
++    player->volumeFadeCallback = finishCallback;
++    player->volumeFadeUserdata = Cranked::version < VERSION_2_4_1 ? 0 : cranked->toVirtualAddress(userdata);
++    if (player->leftFadeSpeed == 0 and player->rightFadeSpeed == 0) {
++        player->leftVolume = left;
++        player->rightVolume = right;
++        cranked->audio.pendingCallbacks.emplace_back(player, 2);
++    }
+ }
+ 
+ void cranked::playdate_sound_fileplayer_setMP3StreamSource(Cranked *cranked, FilePlayer player, cref_t dataSource, void *userdata, float bufferLen) {
+@@ -2253,22 +2274,45 @@ PDSynthSignalValue_32 *cranked::playdate_sound_fileplayer_getRateModulator(Crank
+ }
+ 
+ AudioSample cranked::playdate_sound_sample_newSampleBuffer(Cranked *cranked, int32 byteCount) {
+-    return cranked->nativeEngine.createReferencedResource<AudioSample>(byteCount);
++    auto sample = cranked->nativeEngine.createReferencedResource<AudioSample>(byteCount);
++    sample->rawBuffer = true;
++    return sample;
+ }
+ 
+ int32 cranked::playdate_sound_sample_loadIntoSample(Cranked *cranked, AudioSample sample, uint8 *path) {
+-    // Todo
+-    return 0;
++    try {
++        AudioSampleRef loaded = cranked->audio.loadSample((const char *) path);
++        sample->data = loaded->data;
++        sample->soundFormat = loaded->soundFormat;
++        sample->sampleRate = loaded->sampleRate;
++        sample->pcm = loaded->pcm;
++        sample->channels = loaded->channels;
++        return true;
++    } catch (exception &) {
++        return false;
++    }
+ }
+ 
+ AudioSample cranked::playdate_sound_sample_load(Cranked *cranked, uint8 *path) {
+-    // Todo
+-    return nullptr;
++    try {
++        auto sample = cranked->audio.loadSample((const char *) path);
++        sample->reference();
++        return sample;
++    } catch (exception &) {
++        return nullptr;
++    }
+ }
+ 
+ AudioSample cranked::playdate_sound_sample_newSampleFromData(Cranked *cranked, uint8 *data, int32 format, uint32 sampleRate, int32 byteCount, int32 shouldFreeData) {
+-    // Todo
+-    return nullptr;
++    auto sample = cranked->nativeEngine.createReferencedResource<AudioSample>(byteCount);
++    memcpy(sample->data.data(), data, byteCount);
++    sample->soundFormat = (SoundFormat) format;
++    sample->sampleRate = sampleRate;
++    sample->rawBuffer = true;
++    sample->decode();
++    if (shouldFreeData)
++        cranked->heap.free(data);
++    return sample;
+ }
+ 
+ void cranked::playdate_sound_sample_getData(Cranked *cranked, AudioSample sample, cref_t *data, int32 *soundFormat, uint32 *sampleRate, uint32 *bytelength) {
+@@ -2283,11 +2327,12 @@ void cranked::playdate_sound_sample_getData(Cranked *cranked, AudioSample sample
+ }
+ 
+ void cranked::playdate_sound_sample_freeSample(Cranked *cranked, AudioSample sample) {
+-    sample->dereference();
++    if (sample)
++        sample->dereference();
+ }
+ 
+ float cranked::playdate_sound_sample_getLength(Cranked *cranked, AudioSample sample) {
+-    return soundFramesToSeconds((int) sample->data.size());
++    return sample->length();
+ }
+ 
+ int32 cranked::playdate_sound_sample_decompress(Cranked *cranked, AudioSample sample) {
+@@ -2299,7 +2344,8 @@ SamplePlayer cranked::playdate_sound_sampleplayer_newPlayer(Cranked *cranked) {
+ }
+ 
+ void cranked::playdate_sound_sampleplayer_freePlayer(Cranked *cranked, SamplePlayer player) {
+-    player->dereference();
++    if (player)
++        player->dereference();
+ }
+ 
+ void cranked::playdate_sound_sampleplayer_setSample(Cranked *cranked, SamplePlayer player, AudioSample sample) {
+@@ -2307,6 +2353,8 @@ void cranked::playdate_sound_sampleplayer_setSample(Cranked *cranked, SamplePlay
+ }
+ 
+ int32 cranked::playdate_sound_sampleplayer_play(Cranked *cranked, SamplePlayer player, int32 repeat, float rate) {
++    if (player->sample and player->sample->rawBuffer)
++        player->sample->decode();
+     player->playing = true;
+     player->repeat = repeat;
+     player->rate = rate;
+@@ -2319,7 +2367,7 @@ int32 cranked::playdate_sound_sampleplayer_isPlaying(Cranked *cranked, SamplePla
+ 
+ void cranked::playdate_sound_sampleplayer_stop(Cranked *cranked, SamplePlayer player) {
+     player->playing = false;
+-    player->sampleOffset = 0;
++    player->position = 0;
+ }
+ 
+ void cranked::playdate_sound_sampleplayer_setVolume(Cranked *cranked, SamplePlayer player, float left, float right) {
+@@ -2335,11 +2383,11 @@ void cranked::playdate_sound_sampleplayer_getVolume(Cranked *cranked, SamplePlay
+ }
+ 
+ float cranked::playdate_sound_sampleplayer_getLength(Cranked *cranked, SamplePlayer player) {
+-    return player->sample ? soundFramesToSeconds((int) player->sample->data.size()) : 0;
++    return player->sample ? player->sample->length() : 0;
+ }
+ 
+ void cranked::playdate_sound_sampleplayer_setOffset(Cranked *cranked, SamplePlayer player, float offset) {
+-    player->sampleOffset = soundFramesFromSeconds(offset);
++    player->position = player->sample ? offset * player->sample->sampleRate : 0;
+ }
+ 
+ void cranked::playdate_sound_sampleplayer_setRate(Cranked *cranked, SamplePlayer player, float rate) {
+@@ -2362,7 +2410,7 @@ void cranked::playdate_sound_sampleplayer_setLoopCallback(Cranked *cranked, Samp
+ }
+ 
+ float cranked::playdate_sound_sampleplayer_getOffset(Cranked *cranked, SamplePlayer player) {
+-    return soundFramesToSeconds(player->sampleOffset);
++    return player->sample and player->sample->sampleRate ? (float) (player->position / player->sample->sampleRate) : 0;
+ }
+ 
+ float cranked::playdate_sound_sampleplayer_getRate(Cranked *cranked, SamplePlayer player) {
+@@ -2422,7 +2470,8 @@ SynthLFO cranked::playdate_sound_lfo_newLFO(Cranked *cranked, int32 type) {
+ }
+ 
+ void cranked::playdate_sound_lfo_freeLFO(Cranked *cranked, SynthLFO lfo) {
+-    lfo->dereference();
++    if (lfo)
++        lfo->dereference();
+ }
+ 
+ void cranked::playdate_sound_lfo_setType(Cranked *cranked, SynthLFO lfo, int32 type) {
+@@ -2469,8 +2518,7 @@ void cranked::playdate_sound_lfo_setRetrigger(Cranked *cranked, SynthLFO lfo, in
+ }
+ 
+ float cranked::playdate_sound_lfo_getValue(Cranked *cranked, SynthLFO lfo) {
+-    // Todo
+-    return 0;
++    return lfo->getValue();
+ }
+ 
+ void cranked::playdate_sound_lfo_setGlobal(Cranked *cranked, SynthLFO lfo, int32 global) {
+@@ -2490,7 +2538,8 @@ SynthEnvelope cranked::playdate_sound_envelope_newEnvelope(Cranked *cranked, flo
+ }
+ 
+ void cranked::playdate_sound_envelope_freeEnvelope(Cranked *cranked, SynthEnvelope env) {
+-    env->dereference();
++    if (env)
++        env->dereference();
+ }
+ 
+ void cranked::playdate_sound_envelope_setAttack(Cranked *cranked, SynthEnvelope env, float attack) {
+@@ -2518,8 +2567,7 @@ void cranked::playdate_sound_envelope_setRetrigger(Cranked *cranked, SynthEnvelo
+ }
+ 
+ float cranked::playdate_sound_envelope_getValue(Cranked *cranked, SynthEnvelope env) {
+-    // Todo
+-    return 0;
++    return env->getValue();
+ }
+ 
+ void cranked::playdate_sound_envelope_setCurvature(Cranked *cranked, SynthEnvelope env, float amount) {
+@@ -2541,7 +2589,8 @@ Synth cranked::playdate_sound_synth_newSynth(Cranked *cranked) {
+ }
+ 
+ void cranked::playdate_sound_synth_freeSynth(Cranked *cranked, Synth synth) {
+-    synth->dereference();
++    if (synth)
++        synth->dereference();
+ }
+ 
+ void cranked::playdate_sound_synth_setWaveform(Cranked *cranked, Synth synth, int32 wave) {
+@@ -2554,7 +2603,7 @@ void cranked::playdate_sound_synth_setGenerator(Cranked *cranked, Synth synth, i
+ }
+ 
+ Synth cranked::playdate_sound_synth_copy(Cranked *cranked, Synth synth) {
+-    return nullptr; // Todo
++    return synth->copy();
+ }
+ 
+ void cranked::playdate_sound_synth_clearEnvelope(Cranked *cranked, PDSynth_32 *synth) {
+@@ -2579,19 +2628,23 @@ void cranked::playdate_sound_synth_setSample(Cranked *cranked, Synth synth, Audi
+ }
+ 
+ void cranked::playdate_sound_synth_setAttackTime(Cranked *cranked, Synth synth, float attack) {
+-    synth->envelope->attack = attack;
++    if (synth->envelope)
++        synth->envelope->attack = attack;
+ }
+ 
+ void cranked::playdate_sound_synth_setDecayTime(Cranked *cranked, Synth synth, float decay) {
+-    synth->envelope->decay = decay;
++    if (synth->envelope)
++        synth->envelope->decay = decay;
+ }
+ 
+ void cranked::playdate_sound_synth_setSustainLevel(Cranked *cranked, Synth synth, float sustain) {
+-    synth->envelope->sustain = sustain;
++    if (synth->envelope)
++        synth->envelope->sustain = sustain;
+ }
+ 
+ void cranked::playdate_sound_synth_setReleaseTime(Cranked *cranked, Synth synth, float release) {
+-    synth->envelope->release = release;
++    if (synth->envelope)
++        synth->envelope->release = release;
+ }
+ 
+ void cranked::playdate_sound_synth_setTranspose(Cranked *cranked, Synth synth, float halfSteps) {
+@@ -2615,37 +2668,45 @@ SynthSignalValue cranked::playdate_sound_synth_getAmplitudeModulator(Cranked *cr
+ }
+ 
+ int32 cranked::playdate_sound_synth_getParameterCount(Cranked *cranked, Synth synth) {
+-    // Todo
+-    return 0;
++    switch (synth->waveform) {
++        case SoundWaveform::Square: return synth->sample ? 0 : 1;
++        case SoundWaveform::POPhase:
++        case SoundWaveform::PODigital:
++        case SoundWaveform::POVosim: return 2;
++        default: return synth->waveTableColumns > 0 ? 2 : 0;
++    }
+ }
+ 
+ int32 cranked::playdate_sound_synth_setParameter(Cranked *cranked, Synth synth, int32 parameter, float value) {
+-    // Todo
+-    return 0;
++    if (parameter < 0 or parameter >= 4)
++        return false;
++    synth->parameters[parameter] = value;
++    return true;
+ }
+ 
+ void cranked::playdate_sound_synth_setParameterModulator(Cranked *cranked, Synth synth, int32 parameter, SynthSignalValue modDerived) {
+-    synth->parameterModulators[parameter] = cranked->audio.signalFromDerived(modDerived);
++    if (parameter >= 0 and parameter < 4)
++        synth->parameterModulators[parameter] = cranked->audio.signalFromDerived(modDerived);
+ }
+ 
+ SynthSignalValue cranked::playdate_sound_synth_getParameterModulator(Cranked *cranked, Synth synth, int32 parameter) {
+-    return synth->parameterModulators[parameter];
++    return parameter >= 0 and parameter < 4 ? synth->parameterModulators[parameter].get() : nullptr;
+ }
+ 
+ void cranked::playdate_sound_synth_playNote(Cranked *cranked, Synth synth, float freq, float vel, float len, uint32 when) {
+-    // Todo
++    synth->playNote(freq, vel, len > 0 ? soundFramesFromSeconds(len) : -1, when);
+ }
+ 
+ void cranked::playdate_sound_synth_playMIDINote(Cranked *cranked, Synth synth, float note, float vel, float len, uint32 when) {
+-    // Todo
++    synth->playNote(noteToFrequency(note), vel, len > 0 ? soundFramesFromSeconds(len) : -1, when);
+ }
+ 
+ void cranked::playdate_sound_synth_noteOff(Cranked *cranked, Synth synth, uint32 when) {
+-    // Todo
++    synth->noteOff(when);
+ }
+ 
+ void cranked::playdate_sound_synth_stop(Cranked *cranked, Synth synth) {
+-    // Todo
++    synth->stop();
+ }
+ 
+ void cranked::playdate_sound_synth_setVolume(Cranked *cranked, Synth synth, float left, float right) {
+@@ -2669,7 +2730,13 @@ SynthEnvelope cranked::playdate_sound_synth_getEnvelope(Cranked *cranked, Synth
+ }
+ 
+ int32 cranked::playdate_sound_synth_setWavetable(Cranked *cranked, Synth synth, AudioSample sample, int32 log2size, int32 columns, int32 rows) {
+-    return 0; // Todo
++    if (!sample or sample->channels != 1 or columns <= 0)
++        return false;
++    synth->sample = sample;
++    synth->waveTableLog2size = log2size;
++    synth->waveTableColumns = columns;
++    synth->waveTableRows = rows;
++    return true;
+ }
+ 
+ ControlSignal cranked::playdate_control_signal_newSignal(Cranked *cranked) {
+@@ -2677,7 +2744,8 @@ ControlSignal cranked::playdate_control_signal_newSignal(Cranked *cranked) {
+ }
+ 
+ void cranked::playdate_control_signal_freeSignal(Cranked *cranked, ControlSignal signal) {
+-    signal->dereference();
++    if (signal)
++        signal->dereference();
+ }
+ 
+ void cranked::playdate_control_signal_clearEvents(Cranked *cranked, ControlSignal control) {
+@@ -2701,26 +2769,21 @@ SynthInstrument cranked::playdate_sound_instrument_newInstrument(Cranked *cranke
+ }
+ 
+ void cranked::playdate_sound_instrument_freeInstrument(Cranked *cranked, SynthInstrument inst) {
+-    inst->dereference();
++    if (inst)
++        inst->dereference();
+ }
+ 
+ int32 cranked::playdate_sound_instrument_addVoice(Cranked *cranked, SynthInstrument inst, Synth synth, float rangeStart, float rangeEnd, float transpose) {
+-    // Todo: Check if already in an instrument or channel
+-    eraseByEquivalentKey(inst->voices, synth);
+-    synth->instrumentStartFrequency = rangeStart;
+-    synth->instrumentEndFrequency = rangeEnd;
+-    synth->instrumentTranspose = transpose;
++    inst->addVoice(synth, rangeStart, rangeEnd, transpose);
+     return true;
+ }
+ 
+ Synth cranked::playdate_sound_instrument_playNote(Cranked *cranked, SynthInstrument inst, float frequency, float vel, float len, uint32 when) {
+-    // Todo
+-    return nullptr;
++    return inst->playNote(noteFromFrequency(frequency), vel, len > 0 ? soundFramesFromSeconds(len) : -1, when);
+ }
+ 
+ Synth cranked::playdate_sound_instrument_playMIDINote(Cranked *cranked, SynthInstrument inst, float note, float vel, float len, uint32 when) {
+-    // Todo
+-    return nullptr;
++    return inst->playNote(note, vel, len > 0 ? soundFramesFromSeconds(len) : -1, when);
+ }
+ 
+ void cranked::playdate_sound_instrument_setPitchBend(Cranked *cranked, SynthInstrument inst, float bend) {
+@@ -2736,11 +2799,11 @@ void cranked::playdate_sound_instrument_setTranspose(Cranked *cranked, SynthInst
+ }
+ 
+ void cranked::playdate_sound_instrument_noteOff(Cranked *cranked, SynthInstrument inst, float note, uint32 when) {
+-    // Todo
++    inst->noteOff(note, when);
+ }
+ 
+ void cranked::playdate_sound_instrument_allNotesOff(Cranked *cranked, SynthInstrument inst, uint32 when) {
+-    // Todo
++    inst->allNotesOff(when);
+ }
+ 
+ void cranked::playdate_sound_instrument_setVolume(Cranked *cranked, SynthInstrument inst, float left, float right) {
+@@ -2756,8 +2819,7 @@ void cranked::playdate_sound_instrument_getVolume(Cranked *cranked, SynthInstrum
+ }
+ 
+ int32 cranked::playdate_sound_instrument_activeVoiceCount(Cranked *cranked, SynthInstrument inst) {
+-    // Todo
+-    return 0;
++    return inst->activeVoiceCount();
+ }
+ 
+ SequenceTrack cranked::playdate_sound_track_newTrack(Cranked *cranked) {
+@@ -2765,7 +2827,8 @@ SequenceTrack cranked::playdate_sound_track_newTrack(Cranked *cranked) {
+ }
+ 
+ void cranked::playdate_sound_track_freeTrack(Cranked *cranked, SequenceTrack track) {
+-    track->dereference();
++    if (track)
++        track->dereference();
+ }
+ 
+ void cranked::playdate_sound_track_setInstrument(Cranked *cranked, SequenceTrack track, SynthInstrument inst) {
+@@ -2777,39 +2840,36 @@ SynthInstrument cranked::playdate_sound_track_getInstrument(Cranked *cranked, Se
+ }
+ 
+ void cranked::playdate_sound_track_addNoteEvent(Cranked *cranked, SequenceTrack track, uint32 step, uint32 len, float note, float velocity) {
+-    // Todo
++    track->addNote(step, len, note, velocity);
+ }
+ 
+ void cranked::playdate_sound_track_removeNoteEvent(Cranked *cranked, SequenceTrack track, uint32 step, float note) {
+-    // Todo
++    track->removeNote(step, note);
+ }
+ 
+ void cranked::playdate_sound_track_clearNotes(Cranked *cranked, SequenceTrack track) {
+-    // Todo
++    track->notes.clear();
+ }
+ 
+ int32 cranked::playdate_sound_track_getControlSignalCount(Cranked *cranked, SequenceTrack track) {
+-    // Todo
+-    return 0;
++    return (int32) track->controlSignals.size();
+ }
+ 
+ ControlSignal cranked::playdate_sound_track_getControlSignal(Cranked *cranked, SequenceTrack track, int32 idx) {
+-    // Todo
+-    return nullptr;
++    return idx >= 0 and idx < (int32) track->controlSignals.size() ? track->controlSignals[idx].get() : nullptr;
+ }
+ 
+ void cranked::playdate_sound_track_clearControlEvents(Cranked *cranked, SequenceTrack track) {
+-    // Todo
++    for (auto &signal : track->controlSignals)
++        signal->events.clear();
+ }
+ 
+ int32 cranked::playdate_sound_track_getPolyphony(Cranked *cranked, SequenceTrack track) {
+-    // Todo
+-    return 0;
++    return track->getPolyphony();
+ }
+ 
+ int32 cranked::playdate_sound_track_activeVoiceCount(Cranked *cranked, SequenceTrack track) {
+-    // Todo
+-    return 0;
++    return track->instrument ? track->instrument->activeVoiceCount() : 0;
+ }
+ 
+ void cranked::playdate_sound_track_setMuted(Cranked *cranked, SequenceTrack track, int32 mute) {
+@@ -2817,23 +2877,31 @@ void cranked::playdate_sound_track_setMuted(Cranked *cranked, SequenceTrack trac
+ }
+ 
+ uint32 cranked::playdate_sound_track_getLength(Cranked *cranked, SequenceTrack track) {
+-    // Todo
+-    return 0;
++    return track->getLength();
+ }
+ 
+ int32 cranked::playdate_sound_track_getIndexForStep(Cranked *cranked, SequenceTrack track, uint32 step) {
+-    // Todo
+-    return 0;
++    auto it = lower_bound(track->notes.begin(), track->notes.end(), step, [](const SequenceTrack_32::Note &n, uint32 s) { return n.step < s; });
++    return (int32) (it - track->notes.begin());
+ }
+ 
+ int32 cranked::playdate_sound_track_getNoteAtIndex(Cranked *cranked, SequenceTrack track, int32 index, uint32 *outStep, uint32 *outLen, float *outNote, float *outVelocity) {
+-    // Todo
+-    return 0;
++    if (index < 0 or index >= (int32) track->notes.size())
++        return false;
++    auto &note = track->notes[index];
++    if (outStep)
++        *outStep = note.step;
++    if (outLen)
++        *outLen = note.length;
++    if (outNote)
++        *outNote = note.note;
++    if (outVelocity)
++        *outVelocity = note.velocity;
++    return true;
+ }
+ 
+ ControlSignal cranked::playdate_sound_track_getSignalForController(Cranked *cranked, SequenceTrack track, int32 controller, int32 create) {
+-    // Todo
+-    return nullptr;
++    return track->getSignalForController(controller, create);
+ }
+ 
+ SoundSequence cranked::playdate_sound_sequence_newSequence(Cranked *cranked) {
+@@ -2841,19 +2909,24 @@ SoundSequence cranked::playdate_sound_sequence_newSequence(Cranked *cranked) {
+ }
+ 
+ void cranked::playdate_sound_sequence_freeSequence(Cranked *cranked, SoundSequence sequence) {
+-    sequence->dereference();
++    if (sequence)
++        sequence->dereference();
+ }
+ int32 cranked::playdate_sound_sequence_loadMIDIFile(Cranked *cranked, SoundSequence seq, uint8 *path) {
+-    // Todo
+-    return 0;
++    try {
++        seq->loadMIDI(cranked->rom->readRomFile((const char *) path));
++        return true;
++    } catch (exception &) {
++        return false;
++    }
+ }
+ 
+ uint32 cranked::playdate_sound_sequence_getTime(Cranked *cranked, SoundSequence seq) {
+-    return seq->time;
++    return seq->tempo > 0 ? (uint32) (seq->position / seq->tempo * AUDIO_SAMPLING_RATE) : 0;
+ }
+ 
+ void cranked::playdate_sound_sequence_setTime(Cranked *cranked, SoundSequence seq, uint32 time) {
+-    seq->time = (int)time;
++    seq->position = seq->tempo * (double) time / AUDIO_SAMPLING_RATE;
+ }
+ 
+ void cranked::playdate_sound_sequence_setLoops(Cranked *cranked, SoundSequence seq, int32 loopstart, int32 loopend, int32 loops) {
+@@ -2861,6 +2934,7 @@ void cranked::playdate_sound_sequence_setLoops(Cranked *cranked, SoundSequence s
+     seq->loopStart = loopstart;
+     seq->loopEnd = loopend;
+     seq->loops = loops;
++    seq->loopsSet = true;
+ }
+ 
+ float cranked::playdate_sound_sequence_getTempo(Cranked *cranked, SoundSequence seq) {
+@@ -2880,26 +2954,31 @@ void cranked::playdate_sound_sequence_setTempo_int(Cranked *cranked, SoundSequen
+ }
+ 
+ int32 cranked::playdate_sound_sequence_getTrackCount(Cranked *cranked, SoundSequence seq) {
+-    // Todo
+-    return 0;
++    return (int32) seq->tracks.size();
+ }
+ 
+ SequenceTrack cranked::playdate_sound_sequence_addTrack(Cranked *cranked, SoundSequence seq) {
+-    // Todo
+-    return nullptr;
++    auto track = cranked->heap.construct<SequenceTrack_32>(*cranked);
++    seq->tracks.emplace_back(track);
++    return track;
+ }
+ 
+ SequenceTrack cranked::playdate_sound_sequence_getTrackAtIndex(Cranked *cranked, SoundSequence seq, uint32 track) {
+-    // Todo
+-    return nullptr;
++    if (track >= seq->tracks.size())
++        return nullptr;
++    if (!seq->tracks[track]) // MIDI channels without notes, native code expects a track
++        seq->tracks[track] = cranked->heap.construct<SequenceTrack_32>(*cranked);
++    return seq->tracks[track].get();
+ }
+ 
+ void cranked::playdate_sound_sequence_setTrackAtIndex(Cranked *cranked, SoundSequence seq, SequenceTrack track, uint32 idx) {
+-    // Todo
++    if (seq->tracks.size() <= idx)
++        seq->tracks.resize(idx + 1);
++    seq->tracks[idx] = track;
+ }
+ 
+ void cranked::playdate_sound_sequence_allNotesOff(Cranked *cranked, SoundSequence seq) {
+-    // Todo
++    seq->allNotesOff();
+ }
+ 
+ int32 cranked::playdate_sound_sequence_isPlaying(Cranked *cranked, SoundSequence seq) {
+@@ -2907,25 +2986,27 @@ int32 cranked::playdate_sound_sequence_isPlaying(Cranked *cranked, SoundSequence
+ }
+ 
+ uint32 cranked::playdate_sound_sequence_getLength(Cranked *cranked, SoundSequence seq) {
+-    // Todo
+-    return 0;
++    return seq->getLength();
+ }
+ 
+ void cranked::playdate_sound_sequence_play(Cranked *cranked, SoundSequence seq, cref_t finishCallback, void *userdata) {
+-    // Todo
++    seq->completionCallback = finishCallback;
++    seq->completionCallbackUserdata = cranked->toVirtualAddress(userdata);
++    seq->play();
+ }
+ 
+ void cranked::playdate_sound_sequence_stop(Cranked *cranked, SoundSequence seq) {
+-    // Todo
++    seq->stopPlayback();
+ }
+ 
+ int32 cranked::playdate_sound_sequence_getCurrentStep(Cranked *cranked, SoundSequence seq, int32 *timeOffset) {
+-    // Todo
+-    return 0;
++    if (timeOffset)
++        *timeOffset = seq->tempo > 0 ? (int32) ((seq->position - floor(seq->position)) / seq->tempo * AUDIO_SAMPLING_RATE) : 0;
++    return (int32) seq->position;
+ }
+ 
+ void cranked::playdate_sound_sequence_setCurrentStep(Cranked *cranked, SoundSequence seq, int32 step, int32 timeOffset, int32 playNotes) {
+-    // Todo
++    seq->position = step + (seq->tempo > 0 ? seq->tempo * timeOffset / AUDIO_SAMPLING_RATE : 0);
+ }
+ 
+ TwoPoleFilter cranked::playdate_sound_effect_twopolefilter_newFilter(Cranked *cranked) {
+@@ -2933,7 +3014,8 @@ TwoPoleFilter cranked::playdate_sound_effect_twopolefilter_newFilter(Cranked *cr
+ }
+ 
+ void cranked::playdate_sound_effect_twopolefilter_freeFilter(Cranked *cranked, TwoPoleFilter filter) {
+-    filter->dereference();
++    if (filter)
++        filter->dereference();
+ }
+ 
+ void cranked::playdate_sound_effect_twopolefilter_setType(Cranked *cranked, TwoPoleFilter filter, int32 type) {
+@@ -2973,7 +3055,8 @@ OnePoleFilter cranked::playdate_sound_effect_onepolefilter_newFilter(Cranked *cr
+ }
+ 
+ void cranked::playdate_sound_effect_onepolefilter_freeFilter(Cranked *cranked, OnePoleFilter filter) {
+-    filter->dereference();
++    if (filter)
++        filter->dereference();
+ }
+ 
+ void cranked::playdate_sound_effect_onepolefilter_setParameter(Cranked *cranked, OnePoleFilter filter, float parameter) {
+@@ -2993,7 +3076,8 @@ BitCrusher cranked::playdate_sound_effect_bitcrusher_newBitCrusher(Cranked *cran
+ }
+ 
+ void cranked::playdate_sound_effect_bitcrusher_freeBitCrusher(Cranked *cranked, BitCrusher filter) {
+-    filter->dereference();
++    if (filter)
++        filter->dereference();
+ }
+ 
+ void cranked::playdate_sound_effect_bitcrusher_setAmount(Cranked *cranked, BitCrusher filter, float amount) {
+@@ -3053,7 +3137,8 @@ RingModulator cranked::playdate_sound_effect_ringmodulator_newRingmod(Cranked *c
+ }
+ 
+ void cranked::playdate_sound_effect_ringmodulator_freeRingmod(Cranked *cranked, RingModulator filter) {
+-    filter->dereference();
++    if (filter)
++        filter->dereference();
+ }
+ 
+ void cranked::playdate_sound_effect_ringmodulator_setFrequency(Cranked *cranked, RingModulator filter, float frequency) {
+@@ -3073,12 +3158,14 @@ DelayLine cranked::playdate_sound_effect_delayline_newDelayLine(Cranked *cranked
+ }
+ 
+ void cranked::playdate_sound_effect_delayline_freeDelayLine(Cranked *cranked, DelayLine filter) {
+-    filter->dereference();
++    if (filter)
++        filter->dereference();
+ }
+ 
+ void cranked::playdate_sound_effect_delayline_setLength(Cranked *cranked, DelayLine d, int32 frames) {
+     d->data.clear();
+     d->data.resize((d->stereo ? 2 : 1) * frames);
++    d->writeIndex = 0;
+ }
+ 
+ void cranked::playdate_sound_effect_delayline_setFeedback(Cranked *cranked, DelayLine d, float fb) {
+@@ -3086,11 +3173,14 @@ void cranked::playdate_sound_effect_delayline_setFeedback(Cranked *cranked, Dela
+ }
+ 
+ DelayLineTap cranked::playdate_sound_effect_delayline_addTap(Cranked *cranked, DelayLine d, int32 delay) {
+-    return cranked->audio.allocateReferencedSource<DelayLineTap_32>(d, (int) delay);
++    auto tap = cranked->audio.allocateReferencedSource<DelayLineTap_32>(d, (int) delay);
++    tap->playing = true;
++    return tap;
+ }
+ 
+ void cranked::playdate_sound_effect_delayline_freeTap(Cranked *cranked, DelayLineTap tap) {
+-    tap->dereference();
++    if (tap)
++        tap->dereference();
+ }
+ 
+ void cranked::playdate_sound_effect_delayline_setTapDelay(Cranked *cranked, DelayLineTap t, int32 frames) {
+@@ -3114,7 +3204,8 @@ Overdrive cranked::playdate_sound_effect_overdrive_newOverdrive(Cranked *cranked
+ }
+ 
+ void cranked::playdate_sound_effect_overdrive_freeOverdrive(Cranked *cranked, Overdrive filter) {
+-    filter->dereference();
++    if (filter)
++        filter->dereference();
+ }
+ 
+ void cranked::playdate_sound_effect_overdrive_setGain(Cranked *cranked, Overdrive o, float gain) {
+@@ -3146,12 +3237,14 @@ SynthSignalValue cranked::playdate_sound_effect_overdrive_getOffsetModulator(Cra
+ }
+ 
+ SoundEffect cranked::playdate_sound_effect_newEffect(Cranked *cranked, cref_t proc, void *userdata) {
+-    // Todo
+-    return nullptr;
++    auto effect = cranked->heap.construct<CustomSoundEffect_32>(*cranked, proc, userdata);
++    effect->reference();
++    return effect;
+ }
+ 
+ void cranked::playdate_sound_effect_freeEffect(Cranked *cranked, SoundEffect effectDerived) {
+-    cranked->audio.effectFromDerived(effectDerived)->dereference();
++    if (effectDerived)
++        cranked->audio.effectFromDerived(effectDerived)->dereference();
+ }
+ 
+ void cranked::playdate_sound_effect_setMix(Cranked *cranked, SoundEffect effectDerived, float level) {
+@@ -3181,13 +3274,17 @@ SoundChannel cranked::playdate_sound_channel_newChannel(Cranked *cranked) {
+ }
+ 
+ void cranked::playdate_sound_channel_freeChannel(Cranked *cranked, SoundChannel channel) {
+-    channel->dereference();
++    if (channel)
++        channel->dereference();
+ }
+ 
+ int32 cranked::playdate_sound_channel_addSource(Cranked *cranked, SoundChannel channel, SoundSource sourceDerived) {
+     auto source = cranked->audio.sourceFromDerived(sourceDerived);
+     if (find(channel->sources.begin(), channel->sources.end(), source) != channel->sources.end())
+         return false;
++    eraseByEquivalentKey(cranked->audio.mainChannel->sources, source); // A source plays on one channel only
++    for (auto &other : cranked->audio.channels)
++        eraseByEquivalentKey(other->sources, source);
+     channel->sources.emplace(source);
+     return true;
+ }
+@@ -3198,8 +3295,11 @@ int32 cranked::playdate_sound_channel_removeSource(Cranked *cranked, SoundChanne
+ }
+ 
+ SoundSource cranked::playdate_sound_channel_addCallbackSource(Cranked *cranked, SoundChannel channel, cref_t callback, void *context, int32 stereo) {
+-    // Todo
+-    return nullptr;
++    auto source = cranked->audio.allocateReferencedSource<CustomSoundSource_32>(callback, context, (bool) stereo);
++    eraseByEquivalentKey(cranked->audio.mainChannel->sources, source);
++    channel->sources.emplace(source);
++    source->playing = true;
++    return source;
+ }
+ 
+ int32_t cranked::playdate_sound_channel_addEffect(Cranked *cranked, SoundChannel channel, SoundEffect effectDerived) {
+@@ -3255,8 +3355,9 @@ uint32 cranked::playdate_sound_getCurrentTime(Cranked *cranked) {
+ }
+ 
+ SoundSource cranked::playdate_sound_addSource(Cranked *cranked, cref_t callback, void *context, int32 stereo) {
+-    // Todo
+-    return nullptr;
++    auto source = cranked->audio.allocateReferencedSource<CustomSoundSource_32>(callback, context, (bool) stereo);
++    source->playing = true;
++    return source;
+ }
+ 
+ SoundChannel cranked::playdate_sound_getDefaultChannel(Cranked *cranked) {
+@@ -3403,7 +3504,8 @@ HttpConnection cranked::playdate_http_retain(Cranked *cranked, HttpConnection co
+ }
+ 
+ void cranked::playdate_http_release(Cranked *cranked, HttpConnection conn) {
+-    conn->dereference();
++    if (conn)
++        conn->dereference();
+ }
+ 
+ void cranked::playdate_http_setConnectTimeout(Cranked *cranked, HttpConnection conn, int32 ms) {
+@@ -3514,7 +3616,8 @@ TcpConnection cranked::playdate_tcp_retain(Cranked *cranked, TcpConnection conn)
+ }
+ 
+ void cranked::playdate_tcp_release(Cranked *cranked, TcpConnection conn) {
+-    conn->dereference();
++    if (conn)
++        conn->dereference();
+ }
+ 
+ int32 cranked::playdate_tcp_getError(Cranked *cranked, TcpConnection conn) {
+diff --git a/core/Utils.hpp b/core/Utils.hpp
+index 467f2c9..32bdb1c 100644
+--- a/core/Utils.hpp
++++ b/core/Utils.hpp
+@@ -40,7 +40,13 @@
+ #include <queue>
+ #include <stdexcept>
+ #include <string>
++#include <charconv>
++#if __has_include(<format>)
+ #include <format>
++#else // GCC 12 lacks <format>
++#define FMT_HEADER_ONLY
++#include "fmt/format.h"
++#endif
+ #include <limits>
+ #include <set>
+ #include <unordered_set>
+@@ -91,7 +97,11 @@ namespace cranked {
+     using std::free, std::bad_alloc, std::addressof;
+     using std::sort, std::find, std::find_if, std::erase, std::remove, std::swap, std::mismatch;
+     using std::unique_ptr, std::shared_ptr, std::make_shared, std::make_unique;
++#if __has_include(<format>)
+     using std::format, std::vformat, std::make_format_args;
++#else
++    using fmt::format, fmt::vformat, fmt::make_format_args;
++#endif
+     using std::regex, std::regex_match, std::match_results, std::cmatch;
+ 
+     namespace fs = std::filesystem;
+@@ -231,7 +241,7 @@ namespace cranked {
+ 
+     template<typename TP>
+     time_t to_time_t(TP tp) {
+-#if __ANDROID__
++#if __ANDROID__ or __cpp_lib_chrono < 201907L // No clock_cast (Android, GCC 12)
+         return chrono::system_clock::to_time_t(chrono::time_point_cast<chrono::system_clock::duration>(tp - TP::clock::now() + chrono::system_clock::now()));
+ #else
+         return chrono::system_clock::to_time_t(chrono::clock_cast<chrono::system_clock>(tp));
+@@ -273,6 +283,7 @@ namespace cranked {
+     inline string normalizePath(string path) {
+         path = regex_replace(path, regex("\\.\\."), ""); // Prevent directory traversal
+         replace(path.begin(), path.end(), '\\', '/'); // Unix separators
++        path = regex_replace(path, regex("/{2,}"), "/"); // Collapse repeated separators
+         if (path.starts_with('/')) // Never start with a slash
+             path = path.substr(1);
+         if (path.ends_with('/')) // Always end without a slash
+diff --git a/core/gen/LuaRuntimeSource.hpp b/core/gen/LuaRuntimeSource.hpp
+index cef4a96..e0a9754 100644
+--- a/core/gen/LuaRuntimeSource.hpp
++++ b/core/gen/LuaRuntimeSource.hpp
+@@ -867,6 +867,12 @@ constexpr char LUA_RUNTIME_SOURCE[] =
+ 	"    return geometry.rect.new(x, y, r.width, r.height)\n"
+ 	"end\n"
+ 	"\n"
++	"function playdate.geometry.affineTransform:transformPolygon(p)\n"
++	"    for i = 1, p.numberOfVertices do\n"
++	"        self:transformPoint(p[i])\n"
++	"    end\n"
++	"end\n"
++	"\n"
+ 	"function playdate.geometry.affineTransform:transformedPolygon(p)\n"
+ 	"    local transformed = geometry.polygon.new(0)\n"
+ 	"    transformed.numberOfVertices = p.numberOfVertices\n"
+@@ -895,6 +901,8 @@ constexpr char LUA_RUNTIME_SOURCE[] =
+ 	"        return geometry.vector2D.new(other.dx * self.m11 + other.dy * self.m12 + self.tx, other.dx * self.m21 + other.dy * self.m22 + self.ty)\n"
+ 	"    elseif other.__name == 'playdate.geometry.point' then\n"
+ 	"        return geometry.point.new(other.x * self.m11 + other.y * self.m12 + self.tx, other.x * self.m21 + other.y * self.m22 + self.ty)\n"
++	"    elseif other.__name == 'playdate.geometry.polygon' then\n"
++	"        return self:transformedPolygon(other)\n"
+ 	"    else\n"
+ 	"       error('Invalid affineTransform __mul arg')\n"
+ 	"    end\n"
+@@ -910,8 +918,8 @@ constexpr char LUA_RUNTIME_SOURCE[] =
+ 	"            polygon[i] = geometry.point.new(0, 0)\n"
+ 	"        end\n"
+ 	"    elseif type(select(1, ...)) == 'number' then\n"
+-	"        polygon.numberOfVertices = count / 2\n"
+-	"        for i = 1, count / 2 do\n"
++	"        polygon.numberOfVertices = count // 2\n"
++	"        for i = 1, count // 2 do\n"
+ 	"            polygon[i] = geometry.point.new(select(i * 2 - 1, ...), select(i * 2, ...))\n"
+ 	"        end\n"
+ 	"    elseif select(1, ...).__name == 'playdate.geometry.point' then\n"
+@@ -929,14 +937,15 @@ constexpr char LUA_RUNTIME_SOURCE[] =
+ 	"    local polygon = { numberOfVertices = self.numberOfVertices }\n"
+ 	"    setmetatable(polygon, geometry.polygon)\n"
+ 	"    for i = 1, self.numberOfVertices do\n"
+-	"        polygon[i] = self[i]\n"
++	"        polygon[i] = self[i]:copy()\n"
+ 	"    end\n"
+ 	"    return polygon\n"
+ 	"end\n"
+ 	"\n"
+ 	"function playdate.geometry.polygon:close()\n"
+-	"    if self[self.numberOfVertices] ~= self[1] then\n"
+-	"        self[self.numberOfVertices + 1] = self[1]\n"
++	"    if self.numberOfVertices > 0 and self[self.numberOfVertices] ~= self[1] then\n"
++	"        self.numberOfVertices = self.numberOfVertices + 1\n"
++	"        self[self.numberOfVertices] = self[1]:copy()\n"
+ 	"    end\n"
+ 	"end\n"
+ 	"\n"
+@@ -1000,23 +1009,23 @@ constexpr char LUA_RUNTIME_SOURCE[] =
+ 	"end\n"
+ 	"\n"
+ 	"function playdate.geometry.polygon:getBounds()\n"
+-	"    local minX = 0\n"
+-	"    local minY = 0\n"
+-	"    local maxX = 0\n"
+-	"    local maxY = 0\n"
+-	"    for i = 1, self.numberOfVertices do\n"
++	"    if self.numberOfVertices == 0 then\n"
++	"        return 0, 0, 0, 0\n"
++	"    end\n"
++	"    local minX, minY = self[1].x, self[1].y\n"
++	"    local maxX, maxY = minX, minY\n"
++	"    for i = 2, self.numberOfVertices do\n"
+ 	"        local p = self[i]\n"
+ 	"        minX = math.min(minX, p.x)\n"
+ 	"        minY = math.min(minY, p.y)\n"
+ 	"        maxX = math.max(maxX, p.x)\n"
+ 	"        maxY = math.max(maxY, p.y)\n"
+ 	"    end\n"
+-	"    return minX, minY, maxX, maxY\n"
++	"    return minX, minY, maxX - minX, maxY - minY\n"
+ 	"end\n"
+ 	"\n"
+ 	"function playdate.geometry.polygon:getBoundsRect()\n"
+-	"    local minX, minY, maxX, maxY = self:getBounds()\n"
+-	"    return geometry.rect.new(minX, minY, maxX - minX, maxY - minY)\n"
++	"    return geometry.rect.new(self:getBounds())\n"
+ 	"end\n"
+ 	"\n"
+ 	"function playdate.geometry.polygon:count()\n"
+@@ -1089,11 +1098,7 @@ constexpr char LUA_RUNTIME_SOURCE[] =
+ 	"end\n"
+ 	"\n"
+ 	"function playdate.geometry.polygon:__mul(t)\n"
+-	"    local copy = self:copy()\n"
+-	"    for i = 1, self.numberOfVertices do\n"
+-	"        t:transformPoint(copy[i])\n"
+-	"    end\n"
+-	"    return copy;\n"
++	"    return t:transformedPolygon(self)\n"
+ 	"end\n"
+ 	"\n"
+ 	"function playdate.geometry.polygon:__eq(other)\n"
+diff --git a/core/resources/runtime.lua b/core/resources/runtime.lua
+index dab9350..4a91835 100644
+--- a/core/resources/runtime.lua
++++ b/core/resources/runtime.lua
+@@ -862,6 +862,12 @@ function playdate.geometry.affineTransform:transformedAABB(r)
+     return geometry.rect.new(x, y, r.width, r.height)
+ end
+ 
++function playdate.geometry.affineTransform:transformPolygon(p)
++    for i = 1, p.numberOfVertices do
++        self:transformPoint(p[i])
++    end
++end
++
+ function playdate.geometry.affineTransform:transformedPolygon(p)
+     local transformed = geometry.polygon.new(0)
+     transformed.numberOfVertices = p.numberOfVertices
+@@ -890,6 +896,8 @@ function playdate.geometry.affineTransform:__mul(other)
+         return geometry.vector2D.new(other.dx * self.m11 + other.dy * self.m12 + self.tx, other.dx * self.m21 + other.dy * self.m22 + self.ty)
+     elseif other.__name == 'playdate.geometry.point' then
+         return geometry.point.new(other.x * self.m11 + other.y * self.m12 + self.tx, other.x * self.m21 + other.y * self.m22 + self.ty)
++    elseif other.__name == 'playdate.geometry.polygon' then
++        return self:transformedPolygon(other)
+     else
+        error('Invalid affineTransform __mul arg')
+     end
+@@ -905,8 +913,8 @@ function playdate.geometry.polygon.new(...)
+             polygon[i] = geometry.point.new(0, 0)
+         end
+     elseif type(select(1, ...)) == 'number' then
+-        polygon.numberOfVertices = count / 2
+-        for i = 1, count / 2 do
++        polygon.numberOfVertices = count // 2
++        for i = 1, count // 2 do
+             polygon[i] = geometry.point.new(select(i * 2 - 1, ...), select(i * 2, ...))
+         end
+     elseif select(1, ...).__name == 'playdate.geometry.point' then
+@@ -924,14 +932,15 @@ function playdate.geometry.polygon:copy()
+     local polygon = { numberOfVertices = self.numberOfVertices }
+     setmetatable(polygon, geometry.polygon)
+     for i = 1, self.numberOfVertices do
+-        polygon[i] = self[i]
++        polygon[i] = self[i]:copy()
+     end
+     return polygon
+ end
+ 
+ function playdate.geometry.polygon:close()
+-    if self[self.numberOfVertices] ~= self[1] then
+-        self[self.numberOfVertices + 1] = self[1]
++    if self.numberOfVertices > 0 and self[self.numberOfVertices] ~= self[1] then
++        self.numberOfVertices = self.numberOfVertices + 1
++        self[self.numberOfVertices] = self[1]:copy()
+     end
+ end
+ 
+@@ -995,23 +1004,23 @@ function playdate.geometry.polygon:containsPoint(x, y, fillRule)
+ end
+ 
+ function playdate.geometry.polygon:getBounds()
+-    local minX = 0
+-    local minY = 0
+-    local maxX = 0
+-    local maxY = 0
+-    for i = 1, self.numberOfVertices do
++    if self.numberOfVertices == 0 then
++        return 0, 0, 0, 0
++    end
++    local minX, minY = self[1].x, self[1].y
++    local maxX, maxY = minX, minY
++    for i = 2, self.numberOfVertices do
+         local p = self[i]
+         minX = math.min(minX, p.x)
+         minY = math.min(minY, p.y)
+         maxX = math.max(maxX, p.x)
+         maxY = math.max(maxY, p.y)
+     end
+-    return minX, minY, maxX, maxY
++    return minX, minY, maxX - minX, maxY - minY
+ end
+ 
+ function playdate.geometry.polygon:getBoundsRect()
+-    local minX, minY, maxX, maxY = self:getBounds()
+-    return geometry.rect.new(minX, minY, maxX - minX, maxY - minY)
++    return geometry.rect.new(self:getBounds())
+ end
+ 
+ function playdate.geometry.polygon:count()
+@@ -1084,11 +1093,7 @@ function playdate.geometry.polygon:translate(dx, dy)
+ end
+ 
+ function playdate.geometry.polygon:__mul(t)
+-    local copy = self:copy()
+-    for i = 1, self.numberOfVertices do
+-        t:transformPoint(copy[i])
+-    end
+-    return copy;
++    return t:transformedPolygon(self)
+ end
+ 
+ function playdate.geometry.polygon:__eq(other)
+diff --git a/libretro/core.cpp b/libretro/core.cpp
+index 4a423c8..675233a 100644
+--- a/libretro/core.cpp
++++ b/libretro/core.cpp
+@@ -6,6 +6,7 @@
+ #include <cstdlib>
+ #include <cstdarg>
+ #include <cstring>
++#include <cmath>
+ 
+ using namespace cranked;
+ 
+@@ -36,6 +37,9 @@ void retro_init() {
+     instance = new Cranked;
+     instance->config.updateCallback = emulatorCallback;
+     instance->graphics.displayBufferNativeEndian = true;
++    // libretro expects XRGB8888, the defaults are RGBA
++    instance->graphics.displayBufferOnColor = instance->graphics.displayBufferOnColor >> 8;
++    instance->graphics.displayBufferOffColor = instance->graphics.displayBufferOffColor >> 8;
+ }
+ 
+ void retro_deinit() {
+@@ -48,12 +52,58 @@ void retro_reset() {
+     instance->reset();
+ }
+ 
++static bool failed;
++
++static void fail(const char *what) {
++    log_cb(RETRO_LOG_ERROR, "Cranked: %s\n", what);
++    failed = true;
++    environ_cb(RETRO_ENVIRONMENT_SHUTDOWN, nullptr);
++}
++
++static void updateInputs() {
++    constexpr struct { unsigned id; PDButtons button; } map[] {
++        { RETRO_DEVICE_ID_JOYPAD_LEFT, PDButtons::Left },
++        { RETRO_DEVICE_ID_JOYPAD_RIGHT, PDButtons::Right },
++        { RETRO_DEVICE_ID_JOYPAD_UP, PDButtons::Up },
++        { RETRO_DEVICE_ID_JOYPAD_DOWN, PDButtons::Down },
++        { RETRO_DEVICE_ID_JOYPAD_B, PDButtons::B },
++        { RETRO_DEVICE_ID_JOYPAD_A, PDButtons::A },
++        { RETRO_DEVICE_ID_JOYPAD_START, PDButtons::Menu },
++    };
++    int inputs = 0;
++    for (auto &entry : map)
++        if (input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, entry.id))
++            inputs |= (int) entry.button;
++    instance->currentInputs = inputs;
++
++    // Crank: right analog stick direction, 0 degrees up, clockwise
++    float x = input_state_cb(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X) / 32768.0f;
++    float y = input_state_cb(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y) / 32768.0f;
++    if (x * x + y * y > 0.5f * 0.5f) {
++        instance->crankDocked = false;
++        float angle = atan2f(x, -y) * 180.0f / (float) M_PI;
++        instance->crankAngle = angle < 0 ? angle + 360.0f : angle;
++    }
++}
++
+ void retro_run() {
++    if (failed)
++        return;
++
+     input_poll_cb();
++    updateInputs();
+ 
+-    audio_cb(0, 0);
++    try {
++        instance->update();
++    } catch (exception &e) {
++        fail(e.what());
++        return;
++    }
+ 
+-    instance->update();
++    constexpr int frames = (int) (AUDIO_SAMPLING_RATE / 60);
++    int16 samples[frames * 2]{};
++    instance->audio.sampleAudio(samples, frames);
++    audio_batch_cb(samples, frames);
+ 
+     video_cb(instance->graphics.displayBufferRGBA, DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_WIDTH * sizeof(uint32));
+ }
+@@ -65,8 +115,18 @@ bool retro_load_game(const retro_game_info *info) {
+         return false;
+     }
+ 
+-    instance->load(info->path);
+-    instance->start();
++    const char *saveDir{};
++    if (environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &saveDir) and saveDir) // Game data (Saves) location
++        instance->files.appDataPath = fs::path(saveDir) / "cranked";
++
++    try {
++        instance->load(info->path);
++        instance->start();
++    } catch (exception &e) {
++        log_cb(RETRO_LOG_ERROR, "Cranked: %s\n", e.what());
++        return false;
++    }
++    failed = false;
+ 
+     return true;
+ }
+@@ -89,11 +149,11 @@ void retro_get_system_info(struct retro_system_info *info) {
+     info->library_version = "v1";
+     info->need_fullpath = true;
+     info->block_extract = true;
+-    info->valid_extensions = "pdz.zip|.zip";
++    info->valid_extensions = "zip";
+ }
+ 
+ void retro_get_system_av_info(struct retro_system_av_info *info) {
+-    info->timing = {.fps = 60.0, .sample_rate = 0.0};
++    info->timing = {.fps = 60.0, .sample_rate = AUDIO_SAMPLING_RATE};
+ 
+     info->geometry = {
+             .base_width = DISPLAY_WIDTH,

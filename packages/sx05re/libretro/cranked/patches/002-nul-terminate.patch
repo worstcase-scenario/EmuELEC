@@ -1,0 +1,30 @@
+diff -ruN a/core/LuaRuntime.cpp b/core/LuaRuntime.cpp
+--- a/core/LuaRuntime.cpp	2026-12-10 22:38:59.640628494 +0000
++++ b/core/LuaRuntime.cpp	2026-12-10 22:38:59.626377674 +0000
+@@ -305,11 +305,13 @@
+         auto returned = cranked->files.read(file, buffer.data() + size, (int) buffer.size() - size);
+         if (returned < 0)
+             return luaL_error(context, cranked->fromVirtualAddress<char>(cranked->files.lastError));
++        size += returned;
+         if (returned < BUFFER_SEGMENT)
+             break;
+-        size += returned;
+         buffer.resize(buffer.size() + BUFFER_SEGMENT);
+     }
++    buffer.resize(size);
++    buffer.push_back(0);
+     return json_decode_lua(cranked, buffer.data());
+ }
+ 
+diff -ruN a/core/Rom.cpp b/core/Rom.cpp
+--- a/core/Rom.cpp	2026-12-10 22:38:59.640284981 +0000
++++ b/core/Rom.cpp	2026-12-10 22:38:59.626185479 +0000
+@@ -73,7 +73,7 @@
+     if (not findRomFile("pdxinfo"))
+         return;
+     auto data = readRomFile("pdxinfo");
+-    istringstream input((const char *) data.data());
++    istringstream input(string(data.begin(), data.end()));
+     string line;
+     while (getline(input, line)) {
+         auto index = line.find('=');

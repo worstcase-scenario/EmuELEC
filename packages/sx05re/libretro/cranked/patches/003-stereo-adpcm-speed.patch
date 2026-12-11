@@ -1,0 +1,84 @@
+--- a/core/Rom.cpp	2026-12-10 23:16:38.820014657 +0000
++++ b/core/Rom.cpp	2026-12-10 23:16:38.827961498 +0000
+@@ -551,18 +551,10 @@
+                     audio.samples.push_back(decode(samples[i] & 0xF, 0));
+                     audio.samples.push_back(decode(samples[i] >> 4, 0));
+                 }
+-            } else { // Todo: Untested, assumes WAV layout of alternating 4 byte (8 sample) chunks per channel
+-                for (size_t chunk = 0; chunk + 8 <= count; chunk += 8) {
+-                    int16 decoded[2][8];
+-                    for (int c = 0; c < 2; c++)
+-                        for (int i = 0; i < 4; i++) {
+-                            decoded[c][i * 2] = decode(samples[chunk + c * 4 + i] & 0xF, c);
+-                            decoded[c][i * 2 + 1] = decode(samples[chunk + c * 4 + i] >> 4, c);
+-                        }
+-                    for (int i = 0; i < 8; i++) {
+-                        audio.samples.push_back(decoded[0][i]);
+-                        audio.samples.push_back(decoded[1][i]);
+-                    }
++            } else { // Each byte holds one sample per channel, high nibble first
++                for (size_t i = 0; i < count; i++) {
++                    audio.samples.push_back(decode(samples[i] >> 4, 0));
++                    audio.samples.push_back(decode(samples[i] & 0xF, 1));
+                 }
+             }
+         }
+--- a/core/Graphics.cpp	2026-12-10 23:16:38.815661095 +0000
++++ b/core/Graphics.cpp	2026-12-10 23:16:38.828011062 +0000
+@@ -220,7 +220,7 @@
+     if (x < 0 or x >= width or y < 0 or y >= height)
+         return { 0, 0 };
+     int offset = 7 - x % 8;
+-    auto stride = (int) ceil((float) width / 8);
++    auto stride = (width + 7) / 8;
+     return { y * stride + x / 8, 1 << offset };
+ }
+ 
+@@ -228,7 +228,7 @@
+     if (x < 0 or x >= width or y < 0 or y >= height)
+         return false;
+     int offset = 7 - x % 8;
+-    auto stride = (int) ceil((float) width / 8);
++    auto stride = (width + 7) / 8;
+     return data[y * stride + x / 8] & (1 << offset);
+ }
+ 
+@@ -236,7 +236,7 @@
+     if (x < 0 or x >= width or y < 0 or y >= height)
+         return;
+     int offset = 7 - x % 8;
+-    auto stride = (int) ceil((float) width / 8);
++    auto stride = (width + 7) / 8;
+     auto &word = data[y * stride + x / 8];
+     word &= ~(1 << offset);
+     word |= color << offset;
+@@ -759,8 +759,17 @@
+     bool flipX = flip == LCDBitmapFlip::FlipX or flip == LCDBitmapFlip::FlipXY;
+     if (sourceRect)
+         sourceRect = *sourceRect - IntVec2{x, y};
+-    for (int i = 0; i < bitmap->height; i++)
+-        for (int j = 0; j < bitmap->width; j++) {
++    // Only visit pixels inside the clip rect
++    auto offset = ignoreOffset ? IntVec2{} : context.drawOffset;
++    auto &clip = context.clipRect;
++    int left = clip.pos.x - offset.x - x, right = clip.pos.x + clip.size.x - offset.x - x;
++    int top = clip.pos.y - offset.y - y, bottom = clip.pos.y + clip.size.y - offset.y - y;
++    if (flipX)
++        tie(left, right) = tuple{bitmap->width - right, bitmap->width - left};
++    if (flipY)
++        tie(top, bottom) = tuple{bitmap->height - bottom, bitmap->height - top};
++    for (int i = max(0, top); i < min(bitmap->height, bottom); i++)
++        for (int j = max(0, left); j < min(bitmap->width, right); j++) {
+             auto pixel = bitmap->getPixel(j, i);
+             int pixelX = x + (flipX ? bitmap->width - 1 - j : j);
+             int pixelY = y + (flipY ? bitmap->height - 1 - i : i);
+--- a/core/CMakeLists.txt	2026-12-10 23:16:38.795005113 +0000
++++ b/core/CMakeLists.txt	2026-12-10 23:16:38.828056196 +0000
+@@ -149,6 +149,7 @@
+ target_include_directories(cranked PUBLIC ${CRANKED_INCLUDES})
+ target_link_libraries(cranked ${CRANKED_LIBS})
+ target_compile_definitions(cranked PUBLIC ${CRANKED_DEFINES})
++target_compile_options(cranked PRIVATE $<$<CXX_COMPILER_ID:GNU>:-fno-semantic-interposition>)
+ 
+ function(embed_resource resource_file header_file variable_name args needed_for)
+     add_custom_command(
