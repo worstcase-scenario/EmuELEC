@@ -4333,6 +4333,14 @@
               "name": "duckstation"
             }
           ]
+        },
+        {
+          "name": "PPSSPPSDL",
+          "cores": [
+            {
+              "name": "PPSSPPSDL"
+            }
+          ]
         }
       ]
     },

@@ -255,6 +255,10 @@ case ${PLATFORM} in
             set_kill_keys "duckstation-nogui"
             RUNTHIS='${TBASH} duckstation.sh "${ROMNAME}"'
         fi
+                if [ "${EMU}" = "PPSSPPSDL" ]; then
+            set_kill_keys "PPSSPPSDL"
+            RUNTHIS='${TBASH} ppsspp.sh "${ROMNAME}"'
+                fi
                 ;;
         "mame"|"arcade"|"cps1"|"cps2"|"cps3"|"pgm2")
                 if [ "${EMU}" = "AdvanceMame" ]; then
