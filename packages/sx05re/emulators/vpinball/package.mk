@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 PKG_NAME="vpinball"
-PKG_VERSION="967a6c604b489acca84e0da9c7041a9d11e1e837"
+PKG_VERSION="246c9ecb3dfcee2268534d04b43ee725d607a859"
 PKG_ARCH="aarch64"
 PKG_LICENSE="GPL-3.0-or-later"
 PKG_SITE="https://github.com/vpinball/vpinball"
