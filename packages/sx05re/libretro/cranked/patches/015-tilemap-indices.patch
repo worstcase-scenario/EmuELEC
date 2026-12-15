@@ -1,0 +1,94 @@
+--- a/core/LuaRuntime.cpp
++++ b/core/LuaRuntime.cpp
+@@ -1411,16 +1411,16 @@
+         auto index = data.getElement(i);
+         if (index.val.isNil())
+             break;
+-        tilemap->tiles.push_back(index.val.asInt());
++        tilemap->tiles.push_back(index.val.asInt() - 1); // Lua tile indices are 1-based, 0 is empty
+     }
+     int height = (int)ceil((float)tilemap->tiles.size() / (float)width);
+-    tilemap->tiles.resize(width * height); // Round up last row if needed
++    tilemap->tiles.resize(width * height, -1); // Round up last row if needed
+ }
+ 
+ static LuaValRet playdate_graphics_tilemap_getTiles_lua(Cranked *cranked, TileMap tilemap) {
+     auto table = pushTable(cranked);
+     for (int i = 0; i < tilemap->tiles.size(); i++)
+-        table.setIntElement(i + 1, tilemap->tiles[i]);
++        table.setIntElement(i + 1, tilemap->tiles[i] + 1);
+     return table;
+ }
+ 
+@@ -1443,17 +1443,17 @@
+ }
+ 
+ static void playdate_graphics_tilemap_setTileAtPosition_lua(Cranked *cranked, TileMap tilemap, int x, int y, int index) {
+-    if (int i = (y - 1) * tilemap->width + x - 1; i < tilemap->tiles.size())
+-        tilemap->tiles[i] = index;
++    if (int i = (y - 1) * tilemap->width + x - 1; x >= 1 and x <= tilemap->width and i >= 0 and i < tilemap->tiles.size())
++        tilemap->tiles[i] = index - 1;
+ }
+ 
+ static LuaValRet playdate_graphics_tilemap_getTileAtPosition_lua(Cranked *cranked, TileMap tilemap, int x, int y) {
+     int i = (y - 1) * tilemap->width + x - 1;
+-    return i < tilemap->tiles.size() ? pushInt(cranked, tilemap->tiles[i]) : pushNil(cranked);
++    return x >= 1 and x <= tilemap->width and i >= 0 and i < tilemap->tiles.size() ? pushInt(cranked, tilemap->tiles[i] + 1) : pushNil(cranked);
+ }
+ 
+ static void playdate_graphics_tilemap_setSize_lua(Cranked *cranked, TileMap tilemap, int width, int height) {
+-    tilemap->tiles.resize(width * height);
++    tilemap->tiles.resize(width * height, -1);
+     tilemap->width = width;
+ }
+ 
+@@ -1483,12 +1483,14 @@
+     auto table = pushTable(cranked);
+     auto cellSize = tilemap->getCellSize();
+     auto [ cellWidth, cellHeight ] = cellSize;
++    int count = 0;
+     for (int y = 0; y < tilemap->getHeight(); y++) {
+         for (int x = 0; x < tilemap->width; x++) {
+-            if (empty.contains(tilemap->tiles[y * tilemap->width + x]))
++            int tile = tilemap->tiles[y * tilemap->width + x];
++            if (tile < 0 or empty.contains(tile + 1))
+                 continue;
+             LuaValGuard rect(pushRect(cranked, IntRect{ { cellWidth * x, cellHeight * y }, cellSize }));
+-            table.setElement(y * tilemap->width * x + 1, rect.val);
++            table.setElement(++count, rect.val);
+         }
+     }
+     return table;
+--- a/core/Runtime.cpp
++++ b/core/Runtime.cpp
+@@ -431,7 +431,7 @@
+ }
+ 
+ void cranked::playdate_tilemap_setSize(Cranked *cranked, TileMap tilemap, int32 tilesWide, int32 tilesHigh) {
+-    tilemap->tiles.resize(tilesWide * tilesHigh);
++    tilemap->tiles.resize(tilesWide * tilesHigh, -1);
+     tilemap->width = tilesWide;
+ }
+ 
+@@ -456,17 +456,17 @@
+     for (int i = 0; i < count; i++)
+         tilemap->tiles.push_back(indices[i]);
+     int height = (int)ceil((float)tilemap->tiles.size() / (float)width);
+-    tilemap->tiles.resize(width * height); // Round up last row if needed
++    tilemap->tiles.resize(width * height, -1); // Round up last row if needed
+ }
+ 
+ void cranked::playdate_tilemap_setTileAtPosition(Cranked *cranked, TileMap tilemap, int32 x, int32 y, uint16_t index) {
+-    if (int i = (y - 1) * tilemap->width + x - 1; i < tilemap->tiles.size())
++    if (int i = y * tilemap->width + x; x >= 0 and x < tilemap->width and i >= 0 and i < tilemap->tiles.size()) // C positions are 0-based
+         tilemap->tiles[i] = index;
+ }
+ 
+ int32_t cranked::playdate_tilemap_getTileAtPosition(Cranked *cranked, TileMap tilemap, int32 x, int32 y) {
+-    int i = (y - 1) * tilemap->width + x - 1;
+-    return i < tilemap->tiles.size() ? tilemap->tiles[i] : -1;
++    int i = y * tilemap->width + x;
++    return x >= 0 and x < tilemap->width and i >= 0 and i < tilemap->tiles.size() ? tilemap->tiles[i] : -1;
+ }
+ 
+ void cranked::playdate_tilemap_drawAtPoint(Cranked *cranked, TileMap tilemap, float x, float y) {

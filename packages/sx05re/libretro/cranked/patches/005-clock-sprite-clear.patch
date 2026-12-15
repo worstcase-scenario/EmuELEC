@@ -1,0 +1,45 @@
+--- a/core/Graphics.cpp
++++ b/core/Graphics.cpp
+@@ -1394,6 +1394,9 @@
+ }
+ 
+ void Graphics::drawSprites() {
++    // With nothing to redraw the hardware leaves the frame untouched (games mixing immediate drawing and sprite.update)
++    if (spriteDrawList.empty() and spriteDirtyRects.empty())
++        return;
+     auto &context = getContext();
+     context.bitmap->clear(LCDColor(context.backgroundColor));
+     // Todo: Dirty rect support
+--- a/core/Cranked.cpp
++++ b/core/Cranked.cpp
+@@ -72,7 +72,11 @@
+         return;
+     }
+ 
++    // Game clock follows wall time between frames; gaps (frontend paused) count as one frame at most
+     auto currentMillisStart = chrono::system_clock::now();
++    if (lastMillisTime.time_since_epoch().count())
++        currentMillis += (uint32) min<int64>(duration_cast<chrono::milliseconds>(currentMillisStart - lastMillisTime).count(), 100);
++    lastMillisTime = currentMillisStart;
+ 
+     auto currentTime = chrono::system_clock::now();
+     if (graphics.framerate <= 0 or currentTime > lastFrameTime + chrono::milliseconds(int(1000 / graphics.framerate))) {
+@@ -177,8 +181,6 @@
+ 
+     updateInternals();
+ 
+-    currentMillis += duration_cast<chrono::milliseconds>(chrono::system_clock::now() - currentMillisStart).count(); // Todo: Does this increase while locked/in-menu?
+-
+     FrameImage(graphics.displayBufferRGBA, DISPLAY_WIDTH, DISPLAY_HEIGHT, 0, false);
+     FrameMark; // Todo: This isn't ideal since a single update call can span multiple frames at present
+ }
+--- a/core/Cranked.hpp
++++ b/core/Cranked.hpp
+@@ -132,6 +132,7 @@
+ 
+         chrono::system_clock::time_point elapsedTimeStart, startTime;
+         uint32 currentMillis{}; // Milliseconds elapsed while game is running
++        chrono::system_clock::time_point lastMillisTime{};
+         chrono::system_clock::time_point lastFrameTime;
+         int32 currentInputs{}, previousInputs{};
+         int32 pressedInputs{}, releasedInputs{};

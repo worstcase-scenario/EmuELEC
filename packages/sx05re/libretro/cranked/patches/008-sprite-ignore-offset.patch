@@ -1,0 +1,18 @@
+--- a/core/Graphics.cpp
++++ b/core/Graphics.cpp
+@@ -455,11 +455,13 @@
+     ScopeExitHelper cleanupDrawOffset{ [=, &context]{ context.drawOffset = drawOffset; } };
+     context.drawOffset += drawPos.as<int32>();
+ 
++    if (ignoresDrawOffset) // Sprite position still applies, only the global draw offset is ignored
++        context.drawOffset = drawPos.as<int32>();
+     if (image) {
+         // Todo: Respect scaling, rotation, clip rect (Probably adding clip rect support to drawing function in addition to context clip rect, or like drawOffset)
+-        cranked.graphics.drawBitmap(image, 0, 0, flip, ignoresDrawOffset);
++        cranked.graphics.drawBitmap(image, 0, 0, flip);
+     } else if (tileMap)
+-        cranked.graphics.drawTileMap(tileMap, 0, 0, ignoresDrawOffset);
++        cranked.graphics.drawTileMap(tileMap, 0, 0);
+     else if (drawFunction)
+         cranked.nativeEngine.invokeEmulatedFunction<void, ArgType::void_t, ArgType::ptr_t, ArgType::struct4f_t, ArgType::struct4f_t>
+                 (drawFunction, this, fromRect(Rect{ drawPos, bounds.size }), fromRect(dirtyRect)); // Todo: Correct args?

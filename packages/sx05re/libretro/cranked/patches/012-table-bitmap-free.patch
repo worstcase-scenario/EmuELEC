@@ -1,0 +1,32 @@
+--- a/core/Graphics.hpp
++++ b/core/Graphics.hpp
+@@ -166,6 +166,7 @@
+         int width;
+         int height;
+         bool inverted{};
++        bool tableOwned{}; // Freed with its table, native games may still free it themselves
+         vheap_vector<uint8> data;
+         BitmapRef mask;
+     };
+--- a/core/Graphics.cpp
++++ b/core/Graphics.cpp
+@@ -1449,7 +1449,7 @@
+     auto table = heap.construct<LCDBitmapTable_32>(cranked, bitmapTable.cellsPerRow);
+     table->bitmaps.reserve(bitmapTable.cells.size());
+     for (auto &bitmap : bitmapTable.cells)
+-        table->bitmaps.emplace_back(getImage(bitmap));
++        table->bitmaps.emplace_back(getImage(bitmap))->tableOwned = true;
+     return table;
+ }
+ 
+--- a/core/Runtime.cpp
++++ b/core/Runtime.cpp
+@@ -166,7 +166,7 @@
+ }
+ 
+ void cranked::playdate_graphics_freeBitmap(Cranked *cranked, Bitmap ptr) {
+-    if (ptr)
++    if (ptr and !ptr->tableOwned)
+         ptr->dereference();
+ }
+ 

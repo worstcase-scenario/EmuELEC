@@ -1,0 +1,104 @@
+--- a/core/LuaRuntime.cpp
++++ b/core/LuaRuntime.cpp
+@@ -482,9 +482,9 @@
+         return 1;
+     if (key.isString()) {
+         string str(key.asString());
+-        if (str == "width")
++        if (str == "width" or str == "w") // Short names are used by released games
+             pushInt(cranked, image->width);
+-        else if (str == "height")
++        else if (str == "height" or str == "h")
+             pushInt(cranked, image->height);
+         else
+             pushNil(cranked);
+@@ -1283,11 +1283,20 @@
+         data.insert(data.end(), buffer, buffer + read);
+     cranked->files.close(file);
+     if (data.size() > 12 and memcmp(data.data(), "Playdate PDZ", 12) == 0) {
++        // Prefer the entry named after the file, imported modules are stored before it
++        string base = name.ends_with(".pdz") ? name.substr(0, name.size() - 4) : name;
++        while (base.starts_with('/'))
++            base.erase(0, 1);
+         vector<uint8> code;
+         for (auto &entry : Rom::loadPDZ(data))
+             if (entry.type == Rom::FileType::LUAC) {
+-                code = entry.data;
+-                break;
++                string entryName = entry.name;
++                while (entryName.starts_with('/'))
++                    entryName.erase(0, 1);
++                if (code.empty() or entryName == base)
++                    code = entry.data;
++                if (entryName == base)
++                    break;
+             }
+         data = code;
+     }
+@@ -3139,12 +3148,12 @@
+     // Todo
+ }
+ 
+-static void playdate_sound_micinput_getLevel_lua(Cranked *cranked) {
+-    // Todo
++static float playdate_sound_micinput_getLevel_lua(Cranked *cranked) {
++    return 0; // No microphone: silence
+ }
+ 
+-static void playdate_sound_micinput_getSource_lua(Cranked *cranked) {
+-    // Todo
++static const char *playdate_sound_micinput_getSource_lua(Cranked *cranked) {
++    return "device";
+ }
+ 
+ void LuaEngine::registerLuaGlobals() {
+--- a/core/Utils.hpp
++++ b/core/Utils.hpp
+@@ -283,6 +283,7 @@
+     inline string normalizePath(string path) {
+         path = regex_replace(path, regex("\\.\\."), ""); // Prevent directory traversal
+         replace(path.begin(), path.end(), '\\', '/'); // Unix separators
++        path = regex_replace(path, regex("(^|/)\\.(?=/|$)"), "$1"); // Drop current directory components
+         path = regex_replace(path, regex("/{2,}"), "/"); // Collapse repeated separators
+         if (path.starts_with('/')) // Never start with a slash
+             path = path.substr(1);
+--- a/core/resources/runtime.lua
++++ b/core/resources/runtime.lua
+@@ -135,12 +135,13 @@
+     cranked.printNewlines = flag
+ end
+ 
+--- Accelerometer control not needed
+-function playdate.startAccelerometer() end
+-function playdate.stopAccelerometer() end
++-- Readings are always available, only the running state is tracked
++local accelerometerRunning = false
++function playdate.startAccelerometer() accelerometerRunning = true end
++function playdate.stopAccelerometer() accelerometerRunning = false end
+ 
+ function playdate.accelerometerIsRunning()
+-    return true -- Hopefully nothing relies on this actually changing
++    return accelerometerRunning
+ end
+ 
+ -- Ignore GC control
+--- a/core/gen/LuaRuntimeSource.hpp
++++ b/core/gen/LuaRuntimeSource.hpp
+@@ -140,12 +140,13 @@
+ 	"    cranked.printNewlines = flag\n"
+ 	"end\n"
+ 	"\n"
+-	"-- Accelerometer control not needed\n"
+-	"function playdate.startAccelerometer() end\n"
+-	"function playdate.stopAccelerometer() end\n"
++	"-- Readings are always available, only the running state is tracked\n"
++	"local accelerometerRunning = false\n"
++	"function playdate.startAccelerometer() accelerometerRunning = true end\n"
++	"function playdate.stopAccelerometer() accelerometerRunning = false end\n"
+ 	"\n"
+ 	"function playdate.accelerometerIsRunning()\n"
+-	"    return true -- Hopefully nothing relies on this actually changing\n"
++	"    return accelerometerRunning\n"
+ 	"end\n"
+ 	"\n"
+ 	"-- Ignore GC control\n"

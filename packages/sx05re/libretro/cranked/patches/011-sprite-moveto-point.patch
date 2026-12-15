@@ -1,0 +1,23 @@
+--- a/core/LuaRuntime.cpp
++++ b/core/LuaRuntime.cpp
+@@ -1757,6 +1757,11 @@
+     sprite->collideRectFlip = flipCollideRect ? flip : GraphicsFlip::Unflipped;
+ }
+ 
++static void playdate_graphics_sprite_moveTo_lua(Cranked *cranked, Sprite sprite, LuaVal arg1, LuaVal arg2) {
++    auto pos = arg2.isNil() ? arg1.asPoint() : Vec2{ arg1.asFloat(), arg2.asFloat() }; // Also accepts a point
++    playdate_sprite_moveTo(cranked, sprite, pos.x, pos.y);
++}
++
+ static void playdate_graphics_sprite_setBounds_lua(Cranked *cranked, Sprite sprite, LuaVal arg1, LuaVal arg2, LuaVal arg3, LuaVal arg4) {
+     if (arg1.isTable())
+         sprite->setBounds(arg1.asRect());
+@@ -3588,7 +3593,7 @@
+                 sprite.setWrappedFunction<playdate_graphics_sprite_add_lua>("addSprite");
+                 sprite.setWrappedFunction<playdate_graphics_sprite_remove_lua>("remove");
+                 sprite.setWrappedFunction<playdate_graphics_sprite_remove_lua>("removeSprite");
+-                sprite.setWrappedFunction<playdate_sprite_moveTo>("moveTo");
++                sprite.setWrappedFunction<playdate_graphics_sprite_moveTo_lua>("moveTo");
+                 sprite.setWrappedFunction<playdate_graphics_sprite_getPosition_lua>("getPosition");
+                 sprite.setWrappedFunction<playdate_sprite_moveBy>("moveBy");
+                 sprite.setWrappedFunction<playdate_sprite_setZIndex>("setZIndex");

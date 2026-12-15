@@ -1,0 +1,97 @@
+--- a/core/Rom.cpp
++++ b/core/Rom.cpp
+@@ -371,7 +371,7 @@
+         for (int j = 0; j < 8; j++) {
+             bool hasPage = pageUsageFlags[i] & (1 << j);
+             if (hasPage)
+-                pageIndices[pageIndex++] = i * 64 + j;
++                pageIndices[pageIndex++] = i * 8 + j;
+         }
+     vector<uint32> pageOffsets(pageCount + 1); // First offset is zero, ignore last offset which points to end
+     for (int i = 0; i < pageCount; i++)
+--- a/core/LuaRuntime.cpp
++++ b/core/LuaRuntime.cpp
+@@ -738,9 +738,41 @@
+     }
+ }
+ 
++// Ordered dither threshold for an 8x8 pattern cell (error-diffusing types fall back to Bayer 8x8)
++static float bayer(int x, int y, int bits) {
++    int v = 0;
++    for (int b = 0; b < bits; b++) // finest coordinate bit is the most significant
++        v = v << 2 | ((x >> b ^ y >> b) & 1) << 1 | (y >> b & 1);
++    return (float)v / (float)(1 << 2 * bits);
++}
++
++static float ditherThreshold(DitherType type, int x, int y) {
++    switch (type) {
++        case DitherType::None: return 0.5f;
++        case DitherType::DiagonalLine: return (float)((x + y) % 4) / 4.0f;
++        case DitherType::VerticalLine: return (float)(x % 4) / 4.0f;
++        case DitherType::HorizontalLine: return (float)(y % 4) / 4.0f;
++        case DitherType::Screen: return (float)(x % 2 + y % 2) / 4.0f;
++        case DitherType::Bayer2x2: return bayer(x, y, 1);
++        case DitherType::Bayer4x4: return bayer(x, y, 2);
++        default: return bayer(x, y, 3);
++    }
++}
++
++// SDK: with white as current color the pattern is white on transparent and alpha is inverted, otherwise black on transparent
+ static void playdate_graphics_setDitherPattern_lua(Cranked *cranked, float alpha, DitherType ditherType) {
+     auto &ctx = cranked->graphics.getContext();
+-    ctx.color = DitherColor{ ditherType, alpha };
++    bool white = holds_alternative<LCDColor>(ctx.color) and get<LCDColor>(ctx.color).pattern == (uint32)LCDSolidColor::White;
++    float level = white ? 1.0f - alpha : alpha;
++    PatternColor color{};
++    for (int y = 0; y < 8; y++)
++        for (int x = 0; x < 8; x++) {
++            if (white)
++                color.pattern[y] |= 0x80 >> x;
++            if (level > ditherThreshold(ditherType, x, y))
++                color.pattern[y + 8] |= 0x80 >> x;
++        }
++    ctx.color = color;
+ }
+ 
+ static void playdate_graphics_drawLine_lua(Cranked *cranked, LuaVal x1, int y1, int x2, int y2, int lineWidth) {
+--- a/core/Graphics.cpp
++++ b/core/Graphics.cpp
+@@ -893,14 +893,22 @@
+         if (!currentFont)
+             continue;
+ 
+-        FontGlyph glyph;
+-        try {
+-            auto &page = currentFont->pages.at((int)(c / 256));
+-            glyph = page ? page->glyphs.at((int)(c % 256)) : nullptr;
+-        } catch (out_of_range &) {
+-            continue;
++        auto findGlyph = [&](Font f) -> FontGlyph {
++            if (!f)
++                return nullptr;
++            auto page = f->pages.find((int)(c / 256));
++            if (page == f->pages.end() or !page->second)
++                return nullptr;
++            auto glyph = page->second->glyphs.find((int)(c % 256));
++            return glyph == page->second->glyphs.end() ? nullptr : (FontGlyph)glyph->second;
++        };
++        Font glyphFont = currentFont;
++        FontGlyph glyph = findGlyph(currentFont);
++        if (!glyph) { // Character missing from font: use the system font like the device does (button symbols etc.)
++            glyphFont = systemFonts.getFont(variant);
++            glyph = findGlyph(glyphFont);
+         }
+-        if (!glyph) // Character missing from font
++        if (!glyph)
+             continue;
+ 
+         int kerning = 0;
+@@ -930,7 +938,7 @@
+         if (clipY > 0 and currentY > clipY)
+             break;
+ 
+-        line.emplace_back(glyph, IntRect{ pos, { currentFont->glyphWidth, currentFont->glyphHeight } }, c);
++        line.emplace_back(glyph, IntRect{ pos, { glyphFont->glyphWidth, glyphFont->glyphHeight } }, c);
+         currentX = finalX;
+     }
+ 

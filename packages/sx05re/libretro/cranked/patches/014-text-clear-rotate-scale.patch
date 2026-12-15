@@ -1,0 +1,230 @@
+--- a/core/Graphics.cpp
++++ b/core/Graphics.cpp
+@@ -867,7 +867,8 @@
+             }
+         }
+         if (!line.empty()) {
+-            int adjust = align == TextAlign::Left ? 0 : align == TextAlign::Center ? line.back().bounds.pos.x - x : wrapX <= 0 ? 0 : wrapX - line.back().bounds.pos.x;
++            int lineWidth = line.back().bounds.pos.x + line.back().glyph->advance - x;
++            int adjust = align == TextAlign::Left or wrapX <= 0 ? 0 : align == TextAlign::Center ? (wrapX - x - lineWidth) / 2 : wrapX - x - lineWidth;
+             for (auto &[glyph, position, character] : line)
+                 glyphs.emplace_back(glyph, position + IntVec2{ adjust, 0 }, character);
+         }
+@@ -957,7 +958,7 @@
+ IntVec2 Graphics::measureText(string_view text, const FontFamily &fonts, Font font, StringEncoding encoding, IntVec2 size, TextWrap wrap, TextAlign align, int tracking, int leadingAdjust, int charCount) {
+     int maxX{}, maxY{};
+     for (auto &[glyph, bounds, character] : layoutText(0, 0, text, fonts, font, encoding, size, wrap, align, tracking, leadingAdjust, charCount)) {
+-        maxX = max(bounds.pos.x + bounds.size.x, maxX);
++        maxX = max(bounds.pos.x + glyph->advance, maxX); // Advance, not cell width
+         maxY = max(bounds.pos.y + bounds.size.y, maxY);
+     }
+     return { maxX, maxY };
+@@ -1149,9 +1150,29 @@
+ }
+ 
+ void Graphics::drawScaledBitmap(Bitmap bitmap, int x, int y, float xScale, float yScale) {
+-    // Todo: Making a copy each time is probably not particularly efficient
+-    BitmapRef ref = scaleBitmap(bitmap, xScale, yScale);
+-    drawBitmap(ref, x, y, GraphicsFlip::Unflipped);
++    if (xScale <= 0 or yScale <= 0)
++        return;
++    // Only the part inside the clip rect is scaled (raycasters draw huge scaled columns)
++    auto &context = getContext();
++    int width = (int)((float)bitmap->width * xScale), height = (int)((float)bitmap->height * yScale);
++    IntVec2 origin = context.drawOffset + IntVec2{ x, y };
++    int left = max(0, context.clipRect.pos.x - origin.x), top = max(0, context.clipRect.pos.y - origin.y);
++    int right = min(width, context.clipRect.pos.x + context.clipRect.size.x - origin.x);
++    int bottom = min(height, context.clipRect.pos.y + context.clipRect.size.y - origin.y);
++    if (left >= right or top >= bottom)
++        return;
++    float xInv = 1 / xScale, yInv = 1 / yScale;
++    BitmapRef part = heap.construct<LCDBitmap_32>(cranked, right - left, bottom - top);
++    if (bitmap->mask)
++        part->mask = heap.construct<LCDBitmap_32>(cranked, right - left, bottom - top);
++    for (int i = top; i < bottom; i++)
++        for (int j = left; j < right; j++) {
++            int srcX = min(bitmap->width - 1, (int)((float)j * xInv)), srcY = min(bitmap->height - 1, (int)((float)i * yInv));
++            part->setBufferPixel(j - left, i - top, bitmap->getBufferPixel(srcX, srcY));
++            if (bitmap->mask)
++                part->mask->setBufferPixel(j - left, i - top, bitmap->mask->getBufferPixel(srcX, srcY));
++        }
++    drawBitmap(part, x + left, y + top, GraphicsFlip::Unflipped);
+ }
+ 
+ Bitmap Graphics::scaleBitmap(Bitmap bitmap, float xScale, float yScale) {
+@@ -1194,31 +1215,36 @@
+ }
+ 
+ Bitmap Graphics::transformBitmap(Bitmap bitmap, const Transform &transform) {
+-    vector corners {
+-        transform * IntVec2{0, 0},
+-        transform * IntVec2{bitmap->width, 0},
+-        transform * IntVec2{0, bitmap->height},
+-        transform * IntVec2{bitmap->width, bitmap->height}
++    // The result covers the transformed bounds, uncovered pixels are transparent
++    Vec2 corners[] {
++        transform * Vec2{ 0, 0 },
++        transform * Vec2{ (float)bitmap->width, 0 },
++        transform * Vec2{ 0, (float)bitmap->height },
++        transform * Vec2{ (float)bitmap->width, (float)bitmap->height }
+     };
+-    IntVec2 minBound = corners[0].as<int32>(), maxBound = corners[0].as<int32>();
+-    for (auto [x, y] : corners) {
+-        minBound = { min(minBound.x, x), min(minBound.y, y) };
+-        maxBound = { max(maxBound.x, x), max(maxBound.y, y) };
++    float minX = corners[0].x, minY = corners[0].y, maxX = minX, maxY = minY;
++    for (auto &corner : corners) {
++        minX = min(minX, corner.x);
++        minY = min(minY, corner.y);
++        maxX = max(maxX, corner.x);
++        maxY = max(maxY, corner.y);
+     }
++    int originX = (int)floorf(minX + 0.001f), originY = (int)floorf(minY + 0.001f);
++    int width = max(1, (int)ceilf(maxX - 0.001f) - originX), height = max(1, (int)ceilf(maxY - 0.001f) - originY);
+ 
+-    auto transformed = heap.construct<LCDBitmap_32>(cranked, maxBound.x + 1, maxBound.y + 1);
+-    if (bitmap->mask)
+-        transformed->mask = transformBitmap(bitmap->mask, transform);
+-
++    auto transformed = heap.construct<LCDBitmap_32>(cranked, width, height);
++    transformed->mask = heap.construct<LCDBitmap_32>(cranked, width, height);
+     Transform inv = transform.invert();
+-
+-    for (int y = minBound.y; y <= maxBound.y; y++) {
+-        for (int x = minBound.x; x <= maxBound.x; x++) {
+-            IntVec2 point{ x, y };
+-            IntVec2 srcPoint = inv * point;
+-            if (srcPoint.x < 0 or srcPoint.y < 0 or srcPoint.x >= bitmap->width or srcPoint.y >= bitmap->height)
++    for (int y = 0; y < height; y++) {
++        for (int x = 0; x < width; x++) {
++            Vec2 src = inv * Vec2{ (float)(x + originX) + 0.5f, (float)(y + originY) + 0.5f };
++            int srcX = (int)floorf(src.x), srcY = (int)floorf(src.y);
++            if (srcX < 0 or srcY < 0 or srcX >= bitmap->width or srcY >= bitmap->height)
++                continue;
++            if (bitmap->mask and !bitmap->mask->getBufferPixel(srcX, srcY))
+                 continue;
+-            transformed->setBufferPixel(x, y, bitmap->getBufferPixel(srcPoint.x, srcPoint.y));
++            transformed->setBufferPixel(x, y, bitmap->getBufferPixel(srcX, srcY));
++            transformed->mask->setBufferPixel(x, y, true);
+         }
+     }
+ 
+--- a/core/Graphics.hpp
++++ b/core/Graphics.hpp
+@@ -419,6 +419,7 @@
+         LCDLineCapStyle lineEndCapStyle{};
+         StrokeLocation strokeLocation{}; // Only used by drawRect
+         BitmapRef focusedImage; // Todo: Is this global or context specific?
++        FontFamily focusFonts; // Fonts set while focused on an image don't outlast unlockFocus
+         LCDBitmapDrawMode bitmapDrawMode{};
+         FontFamily fonts;
+         LCDPolygonFillRule polygonFillRule{};
+--- a/core/LuaRuntime.cpp
++++ b/core/LuaRuntime.cpp
+@@ -701,7 +701,7 @@
+ }
+ 
+ static void playdate_graphics_clear_lua(Cranked *cranked, LuaVal color) {
+-    cranked->graphics.frameBuffer->clear(color.isNil() ? cranked->graphics.getContext().backgroundColor : (LCDSolidColor) color.asInt());
++    cranked->graphics.getContext().getTargetBitmap()->clear(color.isNil() ? cranked->graphics.getContext().backgroundColor : (LCDSolidColor) color.asInt());
+ }
+ 
+ static bool playdate_graphics_checkAlphaCollision_lua(Cranked *cranked, Bitmap image1, int x1, int y1, GraphicsFlip flip1, Bitmap image2, int x2, int y2, GraphicsFlip flip2) {
+@@ -970,11 +970,17 @@
+ }
+ 
+ static void playdate_graphics_lockFocus_lua(Cranked *cranked, LuaVal imageVal) {
+-    cranked->graphics.getContext().focusedImage = imageVal.asUserdataObject<Bitmap>();
++    auto &context = cranked->graphics.getContext();
++    if (!context.focusedImage)
++        context.focusFonts = context.fonts;
++    context.focusedImage = imageVal.asUserdataObject<Bitmap>();
+ }
+ 
+ static void playdate_graphics_unlockFocus_lua(Cranked *cranked) {
+-    cranked->graphics.getContext().focusedImage = nullptr;
++    auto &context = cranked->graphics.getContext();
++    if (context.focusedImage)
++        context.fonts = context.focusFonts;
++    context.focusedImage = nullptr;
+ }
+ 
+ static LuaRet playdate_graphics_getDrawOffset_lua(Cranked *cranked) {
+@@ -1534,17 +1540,17 @@
+     } else {
+         pos = { arg2.asInt(), (arg2 + 1).asInt() };
+         if ((arg2 + 2).isInt()) {
+-            size = { (arg2 + 2).isInt(), (arg2 + 3).isInt() };
++            size = { (arg2 + 2).asInt(), (arg2 + 3).asInt() };
+             offset = 4;
+         } else {
+             size = {};
+             offset = 2;
+         }
+     }
+-    FontFamily family = (arg2 + offset + 1).isTable() ? (arg2 + offset + 1).asFontFamily() : FontFamily{};
+-    int leading = (arg2 + offset + 2).isInt() ? (arg2 + offset + 2).asInt() : 0;
+-    TextWrap wrap = (arg2 + offset + 3).isInt() ? (arg2 + offset + 3).asEnum<TextWrap>() : TextWrap::Clip;
+-    TextAlign align = (arg2 + offset + 4).isInt() ? (arg2 + offset + 4).asEnum<TextAlign>() : TextAlign::Left;
++    FontFamily family = (arg2 + offset).isTable() ? (arg2 + offset).asFontFamily() : FontFamily{};
++    int leading = (arg2 + offset + 1).isInt() ? (arg2 + offset + 1).asInt() : 0;
++    TextWrap wrap = (arg2 + offset + 2).isInt() ? (arg2 + offset + 2).asEnum<TextWrap>() : TextWrap::Clip;
++    TextAlign align = (arg2 + offset + 3).isInt() ? (arg2 + offset + 3).asEnum<TextAlign>() : TextAlign::Left;
+     cranked->graphics.drawText(pos.x, pos.y, text, ctx.fonts, nullptr, PDStringEncoding::UFT8, size, wrap, align, 0, leading);
+ }
+ 
+@@ -1561,17 +1567,17 @@
+     } else {
+         pos = { arg2.asInt(), (arg2 + 1).asInt() };
+         if ((arg2 + 2).isInt()) {
+-            size = { (arg2 + 2).isInt(), (arg2 + 3).isInt() };
++            size = { (arg2 + 2).asInt(), (arg2 + 3).asInt() };
+             offset = 4;
+         } else {
+             size = {};
+             offset = 2;
+         }
+     }
+-    PDLanguage language = not (arg2 + offset + 1).isNil() ? (arg2 + offset + 1).asLanguage() : cranked->systemLanguage;
+-    int leading = (arg2 + offset + 2).isInt() ? (arg2 + offset + 2).asInt() : 0;
+-    TextWrap wrap = (arg2 + offset + 3).isInt() ? (arg2 + offset + 3).asEnum<TextWrap>() : TextWrap::Clip;
+-    TextAlign align = (arg2 + offset + 4).isInt() ? (arg2 + offset + 4).asEnum<TextAlign>() : TextAlign::Left;
++    PDLanguage language = not (arg2 + offset).isNil() ? (arg2 + offset).asLanguage() : cranked->systemLanguage;
++    int leading = (arg2 + offset + 1).isInt() ? (arg2 + offset + 1).asInt() : 0;
++    TextWrap wrap = (arg2 + offset + 2).isInt() ? (arg2 + offset + 2).asEnum<TextWrap>() : TextWrap::Clip;
++    TextAlign align = (arg2 + offset + 3).isInt() ? (arg2 + offset + 3).asEnum<TextAlign>() : TextAlign::Left;
+     const char *text = cranked->graphics.getLocalizedText(key, language);
+     cranked->graphics.drawText(pos.x, pos.y, text, ctx.fonts, nullptr, PDStringEncoding::UFT8, size, wrap, align, 0, leading);
+ }
+@@ -1620,16 +1626,16 @@
+     } else {
+         pos = { arg2.asInt(), (arg2 + 1).asInt() };
+         if ((arg2 + 2).isInt()) {
+-            size = { (arg2 + 2).isInt(), (arg2 + 3).isInt() };
++            size = { (arg2 + 2).asInt(), (arg2 + 3).asInt() };
+             offset = 4;
+         } else {
+             size = {};
+             offset = 2;
+         }
+     }
+-    int leading = (arg2 + offset + 1).isInt() ? (arg2 + offset + 1).asInt() : 0;
+-    TextWrap wrap = (arg2 + offset + 2).isInt() ? (arg2 + offset + 2).asEnum<TextWrap>() : TextWrap::Clip;
+-    TextAlign align = (arg2 + offset + 3).isInt() ? (arg2 + offset + 3).asEnum<TextAlign>() : TextAlign::Left;
++    int leading = (arg2 + offset).isInt() ? (arg2 + offset).asInt() : 0;
++    TextWrap wrap = (arg2 + offset + 1).isInt() ? (arg2 + offset + 1).asEnum<TextWrap>() : TextWrap::Clip;
++    TextAlign align = (arg2 + offset + 2).isInt() ? (arg2 + offset + 2).asEnum<TextAlign>() : TextAlign::Left;
+     cranked->graphics.drawText(pos.x, pos.y, text, ctx.fonts, font, PDStringEncoding::UFT8, size, wrap, align, 0, leading);
+     return returnVecValues(cranked, IntVec2{ 0, 0 }); // Todo: Return size
+ }
+--- a/core/Runtime.cpp
++++ b/core/Runtime.cpp
+@@ -64,7 +64,7 @@
+ }
+ 
+ void cranked::playdate_graphics_clear(Cranked *cranked, uint32 color) {
+-    cranked->graphics.frameBufferContext.bitmap->clear(color);
++    cranked->graphics.getContext().getTargetBitmap()->clear(color); // Clears the current drawing target
+ }
+ 
+ void cranked::playdate_graphics_setBackgroundColor(Cranked *cranked, int32 color) {

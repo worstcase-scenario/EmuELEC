@@ -1,0 +1,11 @@
+--- a/core/Graphics.cpp
++++ b/core/Graphics.cpp
+@@ -870,7 +870,7 @@
+                 glyphs.emplace_back(glyph, position + IntVec2{ adjust, 0 }, character);
+         }
+         currentX = x;
+-        currentY += (currentFont ? currentFont->leading : 0) + ctx.textLeading + leadingAdjust;
++        currentY += (currentFont ? currentFont->glyphHeight + currentFont->leading : 0) + ctx.textLeading + leadingAdjust;
+         line.clear();
+     };
+ 

@@ -1,0 +1,13 @@
+--- a/core/LuaRuntime.cpp
++++ b/core/LuaRuntime.cpp
+@@ -1488,6 +1488,10 @@
+ }
+ 
+ static void playdate_graphics_setFontFamily_lua(Cranked *cranked, LuaVal fontFamily) {
++    if (fontFamily.isUserdataObject()) { // A single font is accepted as the normal variant
++        cranked->graphics.getContext().setFont(PDFontVariant::Normal, fontFamily.asUserdataObject<Font>());
++        return;
++    }
+     for (int i = 0; i < 3; i++) {
+         auto font = fontFamily.getElement(i);
+         if (font.val.isNil())

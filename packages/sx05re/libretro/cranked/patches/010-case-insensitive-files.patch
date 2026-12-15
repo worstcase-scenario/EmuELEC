@@ -1,0 +1,29 @@
+--- a/core/Rom.cpp
++++ b/core/Rom.cpp
+@@ -237,14 +237,24 @@
+             memcpy(data.data() + 16, file.data.data(), file.data.size());
+             return data;
+         }
++    auto sameName = [&](const string &other) { // The Playdate filesystem is case-insensitive
++        return other.size() == name.size() and equal(other.begin(), other.end(), name.begin(), [](char a, char b) { return tolower(a) == tolower(b); });
++    };
+     vector<uint8> data;
+     if (zip) {
+         for (auto &file : outerFiles)
+             if (file.name == name and !file.isDir)
+                 return file.data;
++        for (auto &file : outerFiles)
++            if (sameName(file.name) and !file.isDir)
++                return file.data;
+         throw CrankedError("No such file: " + name);
+-    } else
+-        data = readFileData((path / name).string());
++    }
++    if (!exists(path / name))
++        for (auto &file : outerFiles)
++            if (sameName(file.name) and !file.isDir)
++                return readFileData((path / file.name).string());
++    data = readFileData((path / name).string());
+     return data;
+ }
+ 
