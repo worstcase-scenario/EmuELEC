@@ -1,8 +1,8 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 5cf130b..9c1104e 100644
+index 4a59ca0..cf9a039 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -11,7 +11,7 @@ endif ()
+@@ -15,7 +15,7 @@ endif ()
  # Vulkan support is excluded from macOS as the system doesn't support it natively.
  # Metal is the preferred backend on that platform.
  if (NOT APPLE)
@@ -12,7 +12,7 @@ index 5cf130b..9c1104e 100644
  
  include(cmake/CMakeRC.cmake)
 diff --git a/apps/ymir-sdl3/CMakeLists.txt b/apps/ymir-sdl3/CMakeLists.txt
-index def8dbc..21fd46a 100644
+index 66cee7b..d8af911 100644
 --- a/apps/ymir-sdl3/CMakeLists.txt
 +++ b/apps/ymir-sdl3/CMakeLists.txt
 @@ -534,7 +534,7 @@ endif()
@@ -82,22 +82,22 @@ index a927938..5565fde 100644
      curl_easy_setopt(m_curl, CURLOPT_SSL_OPTIONS, CURLSSLOPT_NATIVE_CA);
      curl_easy_setopt(
 diff --git a/libs/ymir-core/CMakeLists.txt b/libs/ymir-core/CMakeLists.txt
-index daa78a3..e7a6ed5 100644
+index 8915b6d..7e4d4e7 100644
 --- a/libs/ymir-core/CMakeLists.txt
 +++ b/libs/ymir-core/CMakeLists.txt
 @@ -567,7 +567,6 @@ if (Vulkan_FOUND)
      message(STATUS "Adding Vulkan to ymir-core")
      target_link_libraries(ymir-core PRIVATE
-         Vulkan::Vulkan
+         Vulkan::Headers
 -        Vulkan::SPIRV-Tools
+         volk::volk
      )
  endif ()
- 
 diff --git a/vendor/CMakeLists.txt b/vendor/CMakeLists.txt
-index 1f64d96..0a0578d 100644
+index e65e0ec..659ccb0 100644
 --- a/vendor/CMakeLists.txt
 +++ b/vendor/CMakeLists.txt
-@@ -78,7 +78,7 @@ if (NOT Ymir_LIBRARY_ONLY)
+@@ -84,7 +84,7 @@ if (NOT Ymir_LIBRARY_ONLY)
      # - Unable to configure libdecor support for Wayland
      # - Must be added BEFORE dear ImGui
      message(STATUS "==> SDL3")

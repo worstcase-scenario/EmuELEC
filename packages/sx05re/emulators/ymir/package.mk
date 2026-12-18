@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 PKG_NAME="ymir"
-PKG_VERSION="0fdabbdd41f17fd7fda58195130c3b43f7fd00e5"
+PKG_VERSION="aae4b36dd5a2d6e5d374dbd136a95fb1eb1c4794"
 PKG_ARCH="aarch64"
 PKG_LICENSE="GPL-3.0-or-later"
 PKG_SITE="https://github.com/StrikerX3/Ymir"

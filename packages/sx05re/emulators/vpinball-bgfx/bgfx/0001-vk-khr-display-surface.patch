@@ -1,0 +1,167 @@
+diff --git a/src/renderer_vk.cpp b/src/renderer_vk.cpp
+index a22ec98..7823286 100644
+--- a/src/renderer_vk.cpp
++++ b/src/renderer_vk.cpp
+@@ -418,6 +418,7 @@ VK_IMPORT_DEVICE
+ 			KHR_wayland_surface,
+ 			KHR_xlib_surface,
+ 			KHR_xcb_surface,
++			KHR_display,
+ #	elif BX_PLATFORM_WINDOWS
+ 			KHR_win32_surface,
+ #	elif BX_PLATFORM_OSX
+@@ -476,6 +477,7 @@ VK_IMPORT_DEVICE
+ 		{ VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME,    1, false, false, true,                                                          Layer::Count },
+ 		{ VK_KHR_XLIB_SURFACE_EXTENSION_NAME,       1, false, false, true,                                                          Layer::Count },
+ 		{ VK_KHR_XCB_SURFACE_EXTENSION_NAME,        1, false, false, true,                                                          Layer::Count },
++		{ VK_KHR_DISPLAY_EXTENSION_NAME,            1, false, false, true,                                                          Layer::Count },
+ #	elif BX_PLATFORM_WINDOWS
+ 		{ VK_KHR_WIN32_SURFACE_EXTENSION_NAME,      1, false, false, true,                                                          Layer::Count },
+ #	elif BX_PLATFORM_OSX
+@@ -568,6 +570,7 @@ VK_IMPORT_DEVICE
+ 			|| s_extension[Extension::KHR_wayland_surface].m_supported
+ 			|| s_extension[Extension::KHR_xlib_surface   ].m_supported
+ 			|| s_extension[Extension::KHR_xcb_surface    ].m_supported
++			|| s_extension[Extension::KHR_display        ].m_supported
+ 			;
+ #elif BX_PLATFORM_OSX
+ 		return s_extension[Extension::MVK_macos_surface].m_supported;
+@@ -11038,6 +11041,103 @@ VK_DESTROY
+ 		}
+ 	}
+ 
++#if BX_PLATFORM_LINUX
++	// Fullscreen surface on the first display through VK_KHR_display, for KMS/DRM without X11/Wayland
++	static VkResult createDisplaySurface(VkInstance _instance, const VkAllocationCallbacks* _allocatorCb, ::VkSurfaceKHR* _surface)
++	{
++		uint32_t num = 1;
++		VkPhysicalDevice physicalDevice;
++		VkResult result = vkEnumeratePhysicalDevices(_instance, &num, &physicalDevice);
++		if ( (VK_SUCCESS != result && VK_INCOMPLETE != result) || 0 == num)
++		{
++			return VK_ERROR_INITIALIZATION_FAILED;
++		}
++
++		num = 1;
++		VkDisplayPropertiesKHR displayProps;
++		result = vkGetPhysicalDeviceDisplayPropertiesKHR(physicalDevice, &num, &displayProps);
++		if ( (VK_SUCCESS != result && VK_INCOMPLETE != result) || 0 == num)
++		{
++			BX_WARN(false, "VK_KHR_display: no display found.");
++			return VK_ERROR_INITIALIZATION_FAILED;
++		}
++
++		num = 1;
++		VkDisplayModePropertiesKHR modeProps;
++		result = vkGetDisplayModePropertiesKHR(physicalDevice, displayProps.display, &num, &modeProps);
++		if ( (VK_SUCCESS != result && VK_INCOMPLETE != result) || 0 == num)
++		{
++			BX_WARN(false, "VK_KHR_display: no display mode found.");
++			return VK_ERROR_INITIALIZATION_FAILED;
++		}
++
++		uint32_t numPlanes = 0;
++		vkGetPhysicalDeviceDisplayPlanePropertiesKHR(physicalDevice, &numPlanes, NULL);
++
++		uint32_t planeIndex = UINT32_MAX;
++		for (uint32_t ii = 0; ii < numPlanes && UINT32_MAX == planeIndex; ++ii)
++		{
++			VkDisplayKHR displays[8];
++			uint32_t numDisplays = BX_COUNTOF(displays);
++			result = vkGetDisplayPlaneSupportedDisplaysKHR(physicalDevice, ii, &numDisplays, displays);
++			if (VK_SUCCESS != result && VK_INCOMPLETE != result)
++			{
++				continue;
++			}
++
++			for (uint32_t jj = 0; jj < numDisplays; ++jj)
++			{
++				if (displays[jj] == displayProps.display)
++				{
++					planeIndex = ii;
++					break;
++				}
++			}
++		}
++
++		if (UINT32_MAX == planeIndex)
++		{
++			BX_WARN(false, "VK_KHR_display: no plane for the display.");
++			return VK_ERROR_INITIALIZATION_FAILED;
++		}
++
++		VkDisplayPlaneCapabilitiesKHR planeCaps;
++		vkGetDisplayPlaneCapabilitiesKHR(physicalDevice, modeProps.displayMode, planeIndex, &planeCaps);
++
++		VkDisplayPlaneAlphaFlagBitsKHR alphaMode = VK_DISPLAY_PLANE_ALPHA_OPAQUE_BIT_KHR;
++		const VkDisplayPlaneAlphaFlagBitsKHR alphaModes[] =
++		{
++			VK_DISPLAY_PLANE_ALPHA_OPAQUE_BIT_KHR,
++			VK_DISPLAY_PLANE_ALPHA_GLOBAL_BIT_KHR,
++			VK_DISPLAY_PLANE_ALPHA_PER_PIXEL_BIT_KHR,
++			VK_DISPLAY_PLANE_ALPHA_PER_PIXEL_PREMULTIPLIED_BIT_KHR,
++		};
++		for (uint32_t ii = 0; ii < BX_COUNTOF(alphaModes); ++ii)
++		{
++			if (planeCaps.supportedAlpha & alphaModes[ii])
++			{
++				alphaMode = alphaModes[ii];
++				break;
++			}
++		}
++
++		VkDisplaySurfaceCreateInfoKHR sci;
++		sci.sType           = VK_STRUCTURE_TYPE_DISPLAY_SURFACE_CREATE_INFO_KHR;
++		sci.pNext           = NULL;
++		sci.flags           = 0;
++		sci.displayMode     = modeProps.displayMode;
++		sci.planeIndex      = planeIndex;
++		sci.planeStackIndex = 0;
++		sci.transform       = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
++		sci.globalAlpha     = 1.0f;
++		sci.alphaMode       = alphaMode;
++		sci.imageExtent     = displayProps.physicalResolution;
++		result = vkCreateDisplayPlaneSurfaceKHR(_instance, &sci, _allocatorCb, _surface);
++		BX_WARN(VK_SUCCESS == result, "vkCreateDisplayPlaneSurfaceKHR failed %d: %s.", result, getName(result) );
++		return result;
++	}
++#endif // BX_PLATFORM_LINUX
++
+ 	VkResult createSurface(VkInstance _instance, const VkAllocationCallbacks* _allocatorCb, void* _nwh, void* _ndt, uint32_t _flags, ::VkSurfaceKHR* _surface)
+ 	{
+ 		VkResult result = VK_ERROR_EXTENSION_NOT_PRESENT;
+@@ -11073,7 +11173,15 @@ VK_DESTROY
+ 		}
+ #elif BX_PLATFORM_LINUX
+ 		{
+-			if (g_platformData.type == bgfx::NativeWindowHandleType::Wayland)
++			if (NULL == _ndt
++			&&  s_extension[Extension::KHR_display].m_supported
++			&&  NULL != vkCreateDisplayPlaneSurfaceKHR
++			   )
++			{
++				BX_TRACE("Attempting VK_KHR_display surface creation.");
++				result = createDisplaySurface(_instance, _allocatorCb, _surface);
++			}
++			else if (g_platformData.type == bgfx::NativeWindowHandleType::Wayland)
+ 			{
+ 				if (s_extension[Extension::KHR_wayland_surface].m_supported
+ 				&&  NULL != vkCreateWaylandSurfaceKHR
+diff --git a/src/renderer_vk.h b/src/renderer_vk.h
+index d25155b..01377d5 100644
+--- a/src/renderer_vk.h
++++ b/src/renderer_vk.h
+@@ -73,6 +73,13 @@
+ 			/* VK_KHR_xcb_surface */                                                          \
+ 			VK_IMPORT_INSTANCE_FUNC(true,  vkCreateXcbSurfaceKHR);                            \
+ 			VK_IMPORT_INSTANCE_FUNC(true,  vkGetPhysicalDeviceXcbPresentationSupportKHR);     \
++			/* VK_KHR_display */                                                              \
++			VK_IMPORT_INSTANCE_FUNC(true,  vkGetPhysicalDeviceDisplayPropertiesKHR);          \
++			VK_IMPORT_INSTANCE_FUNC(true,  vkGetPhysicalDeviceDisplayPlanePropertiesKHR);     \
++			VK_IMPORT_INSTANCE_FUNC(true,  vkGetDisplayPlaneSupportedDisplaysKHR);            \
++			VK_IMPORT_INSTANCE_FUNC(true,  vkGetDisplayModePropertiesKHR);                    \
++			VK_IMPORT_INSTANCE_FUNC(true,  vkGetDisplayPlaneCapabilitiesKHR);                 \
++			VK_IMPORT_INSTANCE_FUNC(true,  vkCreateDisplayPlaneSurfaceKHR);                   \
+ 
+ #define VK_IMPORT_INSTANCE_WINDOWS                                                          \
+ 			/* VK_KHR_win32_surface */                                                      \

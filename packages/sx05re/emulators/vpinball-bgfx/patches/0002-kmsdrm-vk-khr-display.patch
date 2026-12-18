@@ -1,0 +1,31 @@
+diff --git a/src/renderer/RenderDevice.cpp b/src/renderer/RenderDevice.cpp
+index f633bad..978a360 100644
+--- a/src/renderer/RenderDevice.cpp
++++ b/src/renderer/RenderDevice.cpp
+@@ -1962,6 +1962,12 @@ RenderDevice::RenderDevice(
+       init.swapChain.ndt = SDL_GetPointerProperty(SDL_GetWindowProperties(swapchainWnd->GetCore()), SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, NULL);
+       init.swapChain.nwh = SDL_GetPointerProperty(SDL_GetWindowProperties(swapchainWnd->GetCore()), SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, NULL);
+    }
++   else if (SDL_GetCurrentVideoDriver() == "kmsdrm"sv) {
++      // No X11/Wayland: the patched bgfx renders fullscreen through VK_KHR_display when ndt is NULL
++      init.type = bgfx::RendererType::Vulkan;
++      init.swapChain.ndt = nullptr;
++      init.swapChain.nwh = swapchainWnd->GetCore();
++   }
+    #elif BX_PLATFORM_OSX
+    init.swapChain.nwh = SDL_GetRenderMetalLayer(SDL_CreateRenderer(swapchainWnd->GetCore(), "Metal"));
+    #elif BX_PLATFORM_IOS
+diff --git a/src/renderer/Window.cpp b/src/renderer/Window.cpp
+index 70295b1..9877c05 100644
+--- a/src/renderer/Window.cpp
++++ b/src/renderer/Window.cpp
+@@ -255,6 +255,9 @@ Window::Window(const string& title, const Settings& settings, VPXWindowId window
+       #elif defined(ENABLE_BGFX)
+          // BGFX does not need the SDL window to have the SDL_WINDOW_OPENGL / SDL_WINDOW_VULKAN / SDL_WINDOW_METAL flag (see BGFX SDL example)
+          // Using these flags would lead SDL to create the swapchain while we want BGFX to do it for us
++         // KMSDRM: without SDL_WINDOW_VULKAN, SDL sets up GBM/EGL and a mode of its own, which would clash with the VK_KHR_display surface
++         if (SDL_GetCurrentVideoDriver() == "kmsdrm"sv)
++            wnd_flags |= SDL_WINDOW_VULKAN;
+       #elif defined(ENABLE_DX9)
+          // DX9 does not need any special flag either
+       #endif
