@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 PKG_NAME="armsx2"
-PKG_VERSION="bcfb7fdd66f31248555e01a447b8b63795b059b2"
+PKG_VERSION="82ebc6e67e0362784e031b786cef1c755de454fb"
 PKG_LICENSE="GPL-3.0-or-later"
 PKG_SITE="https://github.com/ARMSX2/ARMSX2"
 PKG_URL="${PKG_SITE}/archive/${PKG_VERSION}.tar.gz"
