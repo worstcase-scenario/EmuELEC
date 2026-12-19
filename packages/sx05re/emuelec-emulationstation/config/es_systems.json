@@ -4771,6 +4771,33 @@
       ]
     },
     {
+      "name": "galaksija",
+      "fullname": "Galaksija",
+      "manufacturer": "Elektronika Inženjering",
+      "release": "1983",
+      "hardware": "computer",
+      "path": "/storage/roms/galaksija",
+      "platform": "galaksija",
+      "theme": "galaksija",
+      "command": "default",
+      "extensions": [
+        ".7z",
+        ".gal",
+        ".zip"
+      ],
+      "emulators": [
+        {
+          "name": "libretro",
+          "cores": [
+            {
+              "name": "galaksija",
+              "default": true
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "supracan",
       "fullname": "Super A'Can",
       "manufacturer": "Funtech",
