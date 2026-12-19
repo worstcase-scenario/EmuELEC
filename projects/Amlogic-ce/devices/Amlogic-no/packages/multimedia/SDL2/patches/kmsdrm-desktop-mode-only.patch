@@ -1,0 +1,23 @@
+diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvideo.c
+index 2b0b0c9..2e6b161 100644
+--- a/src/video/kmsdrm/SDL_kmsdrmvideo.c
++++ b/src/video/kmsdrm/SDL_kmsdrmvideo.c
+@@ -1358,7 +1358,17 @@ void KMSDRM_GetDisplayModes(_THIS, SDL_VideoDisplay *display)
+     int i;
+ 
+     for (i = 0; i < conn->count_modes; i++) {
+-        SDL_DisplayModeData *modedata = SDL_calloc(1, sizeof(SDL_DisplayModeData));
++        SDL_DisplayModeData *modedata;
++
++        /* Only offer the current desktop size: switching to other modes fails
++           on Amlogic HDMI (e.g. 640x480), so windows and fullscreen requests
++           of any size end up on the desktop mode and get scaled */
++        if (conn->modes[i].hdisplay != dispdata->original_mode.hdisplay ||
++            conn->modes[i].vdisplay != dispdata->original_mode.vdisplay) {
++            continue;
++        }
++
++        modedata = SDL_calloc(1, sizeof(SDL_DisplayModeData));
+ 
+         if (modedata) {
+             modedata->mode_index = i;
