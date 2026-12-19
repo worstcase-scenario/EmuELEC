@@ -494,7 +494,7 @@ case ${PLATFORM} in
 		;;
 		"vpinball")
         if [ "${EMU}" = "vpinball" ]; then
-            set_kill_keys "VPinballX_GL"
+            set_kill_keys "VPinballX_BGFX"
             RUNTHIS='${TBASH} vpinballstart.sh "${ROMNAME}"'
         fi
 		;;
