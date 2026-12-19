@@ -36,9 +36,9 @@ esac
 cd /tmp
 
 VIDEO_MODE=general
-IS_YOUTUBE=$(cat "${1}" | grep -E "^https://www.youtube.com/.*")
+IS_YOUTUBE=$(head -c 512 "${1}" | grep -aE "^https://www.youtube.com/.*")
 [[ ! -z "${IS_YOUTUBE}" ]] && VIDEO_MODE=youtube
-IS_TWITCH=$(cat "${1}" | grep -E "^https://www.twitch.tv/.*")
+IS_TWITCH=$(head -c 512 "${1}" | grep -aE "^https://www.twitch.tv/.*")
 [[ ! -z "${IS_TWITCH}" ]] && VIDEO_MODE=twitch
 
 [[ "${1}" == *".ytb" ]] && VIDEO_MODE=youtube
