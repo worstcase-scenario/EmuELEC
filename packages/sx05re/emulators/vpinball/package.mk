@@ -34,8 +34,9 @@ makeinstall_target() {
   rm -rf ${d}/libSDL3.so* ${d}/libSDL3_image.so* ${d}/plugins/*/libSDL3.so* ${d}/plugins/*/libSDL3_image.so* ${d}/plugins/hello*
   find ${d} -type f \( -name "*.so*" -o -name VPinballX_GL \) -exec ${STRIP} --strip-unneeded {} \;
   cp ${PKG_DIR}/scripts/vpinballstart.sh ${INSTALL}/usr/bin/
-  mkdir -p ${INSTALL}/usr/config/vpinball ${INSTALL}/usr/config/emuelec/configs/gptokeyb
+  mkdir -p ${INSTALL}/usr/config/vpinball
   cp ${PKG_DIR}/config/VPinballX.ini ${INSTALL}/usr/config/vpinball/
-  cp ${PKG_DIR}/config/gptokeyb/vpinball.gptk ${INSTALL}/usr/config/emuelec/configs/gptokeyb/
   chmod +x ${INSTALL}/usr/bin/vpinballstart.sh
+  mkdir -p ${INSTALL}/usr/bin/emumenus
+  cp ${PKG_DIR}/emumenu/*.sh ${INSTALL}/usr/bin/emumenus/
 }

@@ -1,0 +1,68 @@
+diff --git a/src/input/InputManager.cpp b/src/input/InputManager.cpp
+index 9f71727..90a78e3 100644
+--- a/src/input/InputManager.cpp
++++ b/src/input/InputManager.cpp
+@@ -611,9 +611,10 @@ void InputManager::ProcessInput()
+          const auto noAutoLayoutId = Settings::GetRegistry().GetPropertyId("Input"s, "Device." + device.m_settingsId + ".NoAutoLayout").value();
+          if (s_suppressAutoLayoutProposal || m_appSettings.GetBool(noAutoLayoutId))
+             device.m_hasPendingLayoutApply = false;
+-         else if (device.m_type == DeviceType::VRController)
++         else if (device.m_type == DeviceType::VRController || (SDL_GetCurrentVideoDriver() && SDL_strcmp(SDL_GetCurrentVideoDriver(), "kmsdrm") == 0))
+          {
+             // The propose-layout dialog isn't reachable in the headset before the VR controller is registered, so auto-apply
++            // Same on KMSDRM: a gamepad-only setup can't navigate the dialog before the layout is applied
+             ApplyDefaultDeviceMapping(device.m_id);
+             device.m_hasPendingLayoutApply = false;
+          }
+diff --git a/src/input/SDLInputHandler.h b/src/input/SDLInputHandler.h
+index b36907c..11c247d 100644
+--- a/src/input/SDLInputHandler.h
++++ b/src/input/SDLInputHandler.h
+@@ -219,6 +219,15 @@ private:
+       return 0xFFFF;
+    }
+ 
++   // Trigger bound to a joystick button instead of an axis (e.g. 'lefttrigger:b6')
++   static uint16_t GetGamepadTriggerButton(SDL_GamepadAxis axis, SDL_GamepadBinding** bindings, int nBindings)
++   {
++      for (int i = 0; i < nBindings; i++)
++         if (bindings[i]->input_type == SDL_GAMEPAD_BINDTYPE_BUTTON && bindings[i]->output_type == SDL_GAMEPAD_BINDTYPE_AXIS && bindings[i]->output.axis.axis == axis)
++            return bindings[i]->input.button;
++      return 0xFFFF;
++   }
++
+    static bool IsJoystickPresent(const SDL_GUID& guid)
+    {
+       int joystickCount = 0;
+@@ -533,8 +542,10 @@ private:
+             int nBindings;
+             if (SDL_GamepadBinding** bindings = SDL_GetGamepadBindings(gamepad, &nBindings); bindings)
+             {
+-               const uint16_t leftTrigger = GetGamepadAxis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, bindings, nBindings);
+-               const uint16_t rightTrigger = GetGamepadAxis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, bindings, nBindings);
++               const bool leftTriggerIsAxis = GetGamepadAxis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, bindings, nBindings) != 0xFFFF;
++               const bool rightTriggerIsAxis = GetGamepadAxis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, bindings, nBindings) != 0xFFFF;
++               const uint16_t leftTrigger = leftTriggerIsAxis ? GetGamepadAxis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, bindings, nBindings) : GetGamepadTriggerButton(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, bindings, nBindings);
++               const uint16_t rightTrigger = rightTriggerIsAxis ? GetGamepadAxis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, bindings, nBindings) : GetGamepadTriggerButton(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, bindings, nBindings);
+                const uint16_t leftStickX = GetGamepadAxis(SDL_GAMEPAD_AXIS_LEFTX, bindings, nBindings);
+                const uint16_t leftStickY = GetGamepadAxis(SDL_GAMEPAD_AXIS_LEFTY, bindings, nBindings);
+                const uint16_t rightStickY = GetGamepadAxis(SDL_GAMEPAD_AXIS_RIGHTY, bindings, nBindings);
+@@ -552,13 +563,13 @@ private:
+                if (leftTrigger != 0xFFFF && rightTrigger != 0xFFFF && leftShoulder != 0xFFFF && rightShoulder != 0xFFFF && northButton != 0xFFFF && eastButton != 0xFFFF
+                   && southButton != 0xFFFF && backButton != 0xFFFF && startButton != 0xFFFF && leftStickX != 0xFFFF && leftStickY != 0xFFFF && rightStickY != 0xFFFF)
+                {
+-                  auto defaultMapping = [this, deviceId, leftTrigger, rightTrigger, leftShoulder, rightShoulder, leftStickX, leftStickY, rightStickY, southButton, northButton, eastButton,
++                  auto defaultMapping = [this, deviceId, leftTrigger, rightTrigger, leftTriggerIsAxis, rightTriggerIsAxis, leftShoulder, rightShoulder, leftStickX, leftStickY, rightStickY, southButton, northButton, eastButton,
+                                            backButton, startButton, dpadLeftButton, dpadRightButton, dpadUpButton, dpadDownButton](InputManager::MappingSetupHandler& map)
+                   {
+-                     map.MapAction(ButtonMapping::Create(deviceId, leftTrigger, -0.3f), m_pininput.GetLeftFlipperActionId());
+-                     map.MapAction(ButtonMapping::Create(deviceId, rightTrigger, -0.3f), m_pininput.GetRightFlipperActionId());
+-                     map.MapAction(ButtonMapping::Create(deviceId, leftTrigger, 0.3f), m_pininput.GetStagedLeftFlipperActionId());
+-                     map.MapAction(ButtonMapping::Create(deviceId, rightTrigger, 0.3f), m_pininput.GetStagedRightFlipperActionId());
++                     map.MapAction(ButtonMapping::Create(deviceId, leftTrigger, leftTriggerIsAxis ? -0.3f : 0.f), m_pininput.GetLeftFlipperActionId());
++                     map.MapAction(ButtonMapping::Create(deviceId, rightTrigger, rightTriggerIsAxis ? -0.3f : 0.f), m_pininput.GetRightFlipperActionId());
++                     map.MapAction(ButtonMapping::Create(deviceId, leftTrigger, leftTriggerIsAxis ? 0.3f : 0.f), m_pininput.GetStagedLeftFlipperActionId());
++                     map.MapAction(ButtonMapping::Create(deviceId, rightTrigger, rightTriggerIsAxis ? 0.3f : 0.f), m_pininput.GetStagedRightFlipperActionId());
+                      map.MapAction(ButtonMapping::Create(deviceId, leftShoulder), m_pininput.GetLeftMagnaActionId());
+                      map.MapAction(ButtonMapping::Create(deviceId, rightShoulder), m_pininput.GetRightMagnaActionId());
+                      map.MapAction(ButtonMapping::Create(deviceId, northButton), m_pininput.GetAddCreditActionId(0));

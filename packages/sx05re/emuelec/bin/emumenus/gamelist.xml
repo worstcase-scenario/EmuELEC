@@ -91,6 +91,12 @@
 		<desc>Atari 2600 emulator. Opens the launcher. D-pad moves, A selects, B goes back, X switches between file list and buttons (Options).</desc>
 	</game>
 	<game>
+		<path>./Visual Pinball.sh</path>
+		<image>./images/Visual Pinball.png</image>
+		<name>Visual Pinball</name>
+		<desc>Visual Pinball X. Opens directly in the table frontend with the settings.</desc>
+	</game>
+	<game>
 		<path>./Vita3K.sh</path>
 		<image>./images/Vita3K.png</image>
 		<name>Vita3K</name>

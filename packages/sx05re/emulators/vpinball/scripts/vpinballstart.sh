@@ -14,4 +14,4 @@ mkdir -p /storage/roms/vpinball/pinmame
 [ -e /storage/.pinmame ] || ln -s /storage/roms/vpinball/pinmame /storage/.pinmame
 
 export SDL_VIDEODRIVER=kmsdrm
-/usr/lib/vpinball/VPinballX_GL -PrefPath "${CONF}/" -Play "${1}"
+/usr/lib/vpinball/VPinballX_GL -PrefPath "${CONF}/" ${1:+-Play "${1}"}

@@ -494,7 +494,6 @@ case ${PLATFORM} in
 		;;
 		"vpinball")
         if [ "${EMU}" = "vpinball" ]; then
-            VIRTUAL_KB=$(emuelec-utils set_gptokeyb "vpinball" "${GPTOKEYB}")
             set_kill_keys "VPinballX_GL"
             RUNTHIS='${TBASH} vpinballstart.sh "${ROMNAME}"'
         fi
