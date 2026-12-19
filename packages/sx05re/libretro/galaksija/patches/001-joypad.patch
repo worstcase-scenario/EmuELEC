@@ -1,0 +1,33 @@
+diff --git a/src/libretro.c b/src/libretro.c
+index 248547f..5f4859f 100644
+--- a/src/libretro.c
++++ b/src/libretro.c
+@@ -269,7 +269,27 @@ void retro_reset(void)
+ 
+ static void update_input(void)
+ {
+-
++   // joypad -> keys: d-pad = arrows, A = space, B/Start = return, Select = delete
++   static const struct { unsigned id; int key; } map[] = {
++      { RETRO_DEVICE_ID_JOYPAD_UP, 27 },    { RETRO_DEVICE_ID_JOYPAD_DOWN, 28 },
++      { RETRO_DEVICE_ID_JOYPAD_LEFT, 29 },  { RETRO_DEVICE_ID_JOYPAD_RIGHT, 30 },
++      { RETRO_DEVICE_ID_JOYPAD_A, 31 },     { RETRO_DEVICE_ID_JOYPAD_B, 48 },
++      { RETRO_DEVICE_ID_JOYPAD_START, 48 }, { RETRO_DEVICE_ID_JOYPAD_SELECT, 51 },
++   };
++   static bool prev[64];
++   bool now[64] = { false };
++   unsigned i;
++
++   input_poll_cb();
++   for (i = 0; i < sizeof(map) / sizeof(map[0]); i++)
++      if (input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, map[i].id))
++         now[map[i].key] = true;
++   for (i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
++      int k = map[i].key;
++      if (now[k] != prev[k])   // only on change, so keyboard input is not overridden
++         galaxy.memory[0x2000 + k] = now[k] ? 0xFE : 0xFF;
++   }
++   memcpy(prev, now, sizeof(prev));
+ }
+ 
+ 
