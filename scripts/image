@@ -169,6 +169,9 @@ fi
 
 echo "${TARGET_VERSION}" > ${INSTALL}/etc/release
 
+# Build timestamp per image: emustation-config refreshes es_systems.cfg/es_features.cfg when it changes
+date +"%m%d%Y%H%M" > ${INSTALL}/usr/buildate
+
 # Create /etc/os-release
 cat <<EOF >${INSTALL}/etc/os-release
 NAME="${DISTRONAME}"

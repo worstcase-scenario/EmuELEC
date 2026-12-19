@@ -162,9 +162,6 @@ post_install() {
     done
   fi 
 
-  # For automatic updates we use the buildate
-	date +"%m%d%Y" > ${INSTALL}/usr/buildate
-	
 	ln -sf /storage/roms ${INSTALL}/roms
 	
   # We make sure all files in /usr/bin are executables
