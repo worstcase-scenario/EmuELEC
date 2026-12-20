@@ -120,7 +120,7 @@ index a22ec98..7823286 100644
 +		sci.transform       = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
 +		sci.globalAlpha     = 1.0f;
 +		sci.alphaMode       = alphaMode;
-+		sci.imageExtent     = displayProps.physicalResolution;
++		sci.imageExtent     = modeProps.parameters.visibleRegion;
 +		result = vkCreateDisplayPlaneSurfaceKHR(_instance, &sci, _allocatorCb, _surface);
 +		BX_WARN(VK_SUCCESS == result, "vkCreateDisplayPlaneSurfaceKHR failed %d: %s.", result, getName(result) );
 +		return result;
