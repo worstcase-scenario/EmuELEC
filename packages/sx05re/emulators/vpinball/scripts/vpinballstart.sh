@@ -34,6 +34,16 @@ esac
 case "$(opt aniso)" in
   on) set_player ForceAnisotropicFiltering 1 ;; off) set_player ForceAnisotropicFiltering 0 ;;
 esac
+V=$(opt prerender); [ -n "${V}" ] && set_player MaxPrerenderedFrames "${V}"
+case "$(opt ssr)" in
+  on) set_player SSRefl 1 ;; off) set_player SSRefl 0 ;;
+esac
+case "$(opt bloom)" in
+  on) set_player ForceBloomOff 0 ;; off) set_player ForceBloomOff 1 ;;
+esac
+case "$(opt blur)" in
+  on) set_player ForceMotionBlurOff 0 ;; off) set_player ForceMotionBlurOff 1 ;;
+esac
 case "$(opt fps)" in
   off) set_player ShowFPS 0 ;; fps) set_player ShowFPS 1 ;; full) set_player ShowFPS 2 ;;
 esac
