@@ -1,0 +1,14 @@
+--- a/drivers/cpufreq/meson-cpufreq.c
++++ b/drivers/cpufreq/meson-cpufreq.c
+@@ -591,6 +591,11 @@
+ 		ret = get_cpufreq_table_index(GET_DVFS_TABLE_INDEX,
+ 					      cur_cluster, 0, 0);
+ 		pr_debug("%s:clusterid: %u tables_index %u\n", __func__, cur_cluster, ret);
++		/* old BL31 without GET_DVFS_TABLE_INDEX returns an invalid index */
++		if (ret < 0 || ret >= of_count_phandle_with_args(np, "operating-points-v2", NULL)) {
++			pr_info("%s: invalid tables_index %d, using 0\n", __func__, ret);
++			ret = 0;
++		}
+ 	}
+ 	opp_table_index[cur_cluster] = ret;
+ 	return ret;
