@@ -581,7 +581,7 @@ else
 fi
 
 if [ -s "/emuelec/configs/RA_ARGS" ]; then
-	RA_ARGS = $(cat "/emuelec/configs/RA_ARGS")
+	RA_ARGS+=" $(cat "/emuelec/configs/RA_ARGS")"
 fi
 
 # 32-bit RetroArch has no Vulkan on Amlogic-no, force gl
