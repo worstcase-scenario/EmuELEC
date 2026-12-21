@@ -39,11 +39,34 @@ fi
 
 # ES options, only for this start: the old values are restored on exit
 INI="${CONF_DIR}/inis/PCSX2.ini"
-setini() { sed -i "\%^\[$1\]%,\%^\[% s|^$2 *=.*|$2 = $3|" "${INI}"; }
+getini() { sed -n "\%^\[$1\]%,\%^\[% s|^$2 *= *||p" "${INI}"; }
+setini() {
+    if [ -z "$3" ]; then sed -i "\%^\[$1\]%,\%^\[% {/^$2 *=/d}" "${INI}"
+    elif sed -n "\%^\[$1\]%,\%^\[% {/^$2 *=/p}" "${INI}" | grep -q .; then sed -i "\%^\[$1\]%,\%^\[% s|^$2 *=.*|$2 = $3|" "${INI}"
+    else sed -i "\%^\[$1\]%a $2 = $3" "${INI}"; fi
+}
 OLD=()
-ovr() { [ -n "$3" ] || return; OLD+=("$1" "$2" "$(sed -n "\%^\[$1\]%,\%^\[% s|^$2 *= *||p" "${INI}")"); setini "$@"; }
+ovr() { [ -n "$3" ] || return; OLD+=("$1" "$2" "$(getini "$1" "$2")"); setini "$@"; }
+GAME="${1##*/}"
+ee() { get_ee_setting "$1" ps2 "${GAME}"; }
 ovr EmuCore/GS upscale_multiplier "${EE_IRES}"
-ovr EmuCore/GS OsdShowFPS "${EE_FPS}"
+# Thread choices: 0 auto, 1 on, 2 off
+case "$(ee armsx2_cores)" in
+    3) ovr EmuCore/Speedhacks IOPThreadChoice 2; ovr EmuCore/GS GSSplitChoice 2 ;;
+    4) ovr EmuCore/Speedhacks IOPThreadChoice 1; ovr EmuCore/GS GSSplitChoice 2 ;;
+    5) ovr EmuCore/Speedhacks IOPThreadChoice 1; ovr EmuCore/GS GSSplitChoice 1 ;;
+esac
+ADV="OsdShowSpeed OsdShowFPS OsdShowVPS OsdShowCPU OsdShowGPU"
+DBG="${ADV} OsdShowGPUDebug OsdShowGPUStats OsdShowResolution OsdShowGSStats OsdShowSettings OsdshowPatches OsdShowInputs OsdShowFrameTimes OsdShowVersion OsdShowHardwareInfo OsdShowTextureReplacements"
+case "$(ee armsx2_fps)" in
+    off)      for k in ${DBG}; do ovr EmuCore/GS ${k} false; done ;;
+    on)       ovr EmuCore/GS OsdShowFPS true ;;
+    advanced) for k in ${ADV}; do ovr EmuCore/GS ${k} true; done ;;
+    debug)    for k in ${DBG}; do ovr EmuCore/GS ${k} true; done ;;
+esac
+ovr EmuCore/Speedhacks EECycleRate "$(ee armsx2_eecyclerate)"
+ovr EmuCore/Speedhacks EECycleSkip "$(ee armsx2_eecycleskip)"
+ovr EmuCore/Speedhacks fastCDVD "$(ee armsx2_fastcdvd)"
 case "${EE_ASPECT}" in
     16:9)    ovr EmuCore/GS AspectRatio "16:9"; ovr EmuCore EnableWideScreenPatches true ;;
     4:3)     ovr EmuCore/GS AspectRatio "4:3"; ovr EmuCore EnableWideScreenPatches false ;;
@@ -52,5 +75,5 @@ esac
 
 /usr/share/armsx2SA/armsx2-sdl "${ROM}"
 RC=$?
-for ((i = 0; i < ${#OLD[@]}; i += 3)); do [ -n "${OLD[i+2]}" ] && setini "${OLD[@]:i:3}"; done
+for ((i = 0; i < ${#OLD[@]}; i += 3)); do setini "${OLD[@]:i:3}"; done
 exit ${RC}
