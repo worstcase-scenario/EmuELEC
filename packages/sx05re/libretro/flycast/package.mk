@@ -31,13 +31,14 @@ PKG_BUILD_FLAGS="-lto"
 PKG_TOOLCHAIN="cmake"
 
 PKG_CMAKE_OPTS_TARGET="-DLIBRETRO=ON \
-                        -DUSE_OPENMP=OFF \ 
+                        -DUSE_OPENMP=OFF \
                         -DCMAKE_BUILD_TYPE=Release \
-                        -DUSE_GLES2=ON \
                         -DUSE_GLES=ON"
 
 if [ ${DEVICE} = "Amlogic-no" ]; then
 	PKG_CMAKE_OPTS_TARGET+=" -DUSE_VULKAN=ON"
+else
+	PKG_CMAKE_OPTS_TARGET+=" -DUSE_GLES2=ON"
 fi
 
 pre_make_target() {

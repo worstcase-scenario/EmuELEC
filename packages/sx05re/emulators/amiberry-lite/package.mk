@@ -13,8 +13,6 @@ GET_HANDLER_SUPPORT="git"
 PKG_TOOLCHAIN="cmake"
 PKG_EE_UPDATE=no
 
-PKG_BUILD_FLAGS="-O3 -fno-strict-aliasing -fomit-frame-pointer -ffast-math"
-
 pre_configure_target() {
   PKG_CMAKE_OPTS_TARGET="-DUSE_OPENGL=OFF -DCMAKE_BUILD_TYPE=Release -DUSE_UAENET_PCAP=OFF"
 }

@@ -40,7 +40,6 @@ PKG_CMAKE_OPTS_TARGET="-DSDL_STATIC=OFF \
                        -DSDL_PTHREADS=ON \
                        -DSDL_PTHREADS_SEM=ON \
                        -DSDL_DIRECTX=OFF \
-                       -DSDL_CLOCK_GETTIME=OFF \
                        -DSDL_RPATH=OFF \
                        -DSDL_RENDER_D3D=OFF \
                        -DSDL_X11=OFF \

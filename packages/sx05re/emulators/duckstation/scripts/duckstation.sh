@@ -12,7 +12,7 @@ mkdir -p "${LOCAL_CONFIG}"
 
 if [ ! -d "${CONFIG_DIR}" ]; then
     mkdir -p "${CONFIG_DIR}"
-	cp -rf "/usr/config/emuelec/configs/duckstation/*" "${CONFIG_DIR}"
+	cp -rf /usr/config/emuelec/configs/duckstation/* "${CONFIG_DIR}"
 fi
 
 # If texture folder exists and not symlink, remove it and create symlink to textures folder in /storage/roms/psx/textures to enable texture replacement
