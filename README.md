@@ -1,74 +1,113 @@
-# EmuELEC  
-Retro emulation for Amlogic devices.
-Based on  [CoreELEC](https://github.com/CoreELEC/CoreELEC) and [Lakka](https://github.com/libretro/Lakka-LibreELEC) with tidbits from [Batocera](https://github.com/batocera-linux/batocera.linux). I just combine them with [Batocera-Emulationstation](https://github.com/batocera-linux/batocera-emulationstation) and some standalone emulators ([Advancemame](https://github.com/amadvance/advancemame), [PPSSPP](https://github.com/hrydgard/ppsspp), [Reicast](https://github.com/reicast/reicast-emulator), [Amiberry](https://github.com/midwan/amiberry) and others). 
+# EmuELEC – worstcase-scenario fork
+
+A development fork of [EmuELEC](https://github.com/EmuELEC/EmuELEC) focused on **EmuELEC NO** (`Amlogic-no`, kernel 5.15) for current Amlogic devices such as S905X4, S922X/A311D and related SoCs.
+
+This fork is where new emulator packages, driver updates and performance work are built and tested before they are proposed upstream as pull requests. It is **not** an official EmuELEC release.
 
 ---
-[![GitHub Release](https://img.shields.io/github/release/EmuELEC/EmuELEC.svg)](https://github.com/EmuELEC/EmuELEC/releases/latest)
-[![GPL-2.0 Licensed](https://shields.io/badge/license-GPL2-blue)](https://github.com/EmuELEC/EmuELEC/blob/master/licenses/GPL2.txt)
-[![Discord](https://img.shields.io/badge/chat-on%20discord-7289da.svg?logo=discord)](https://discord.gg/jQWCFwTn5T)
 
-### ⚠️**IMPORTANT**⚠️
-#### EmuELEC is now aarch64 ONLY, compiling and using the ARM version after version 3.9 is no longer supported. Please have a look at the master_32bit branch if you want to build the 32-bit version.
+## What's different from upstream
+
+### Drivers and system
+- **Mali Bifrost r54** kernel driver and userspace (from CoreELEC) instead of r44
+- **MaliSX2** as a selectable Vulkan driver (Mesa panvk on kbase)
+- **CPU frequency fix:** on boxes whose vendor bootloader (BL31) returns an invalid DVFS table index, cpufreq failed to register and the CPU stayed at 1.5 GHz. The kernel now falls back to the most conservative OPP table, so these boxes reach their full 2.0 GHz.
+- Larger system partition (`*_XL` branches) to fit the extra emulators
+
+### Additional emulators and cores
+Standalone:
+ARMSX2 (PS2, Vulkan), Azahar (3DS, Vulkan), Basilisk II (68k Mac), DREAMM, eka2l1 (N-Gage), GSplus (Apple IIgs), Keisho (Sega Model 3), MAME standalone (Vulkan), openMSX-LD (MSX LaserDisc), PocketHLE (Pocket PC / Gizmondo), Pocket Native, Ruffle (Flash), touchHLE (iOS), Tsugaru (FM Towns), Vita3K (PS Vita), Visual Pinball, XRoar, Ymir (Saturn)
+
+Libretro:
+AppleWin, ARMSX2, Azahar, Cranked (Playdate), Galaksija, Geardox, Geartowns, Genesis Plus GX Mega-LD, melonDS DS, SM2 (Sega Model 2), v-bear (Super A'Can), VBoy Color, Zeebx (Zeebo)
+
+### Tools
+- `sdl_swcursor`: shared software mouse cursor (LD_PRELOAD) for SDL apps without a hardware cursor
+- Extra ES options, e.g. ARMSX2 CPU core count / OSD / EE cycle settings and PPSSPP internal resolution
+
+Not every package is in every branch – see below.
 
 ---
-## Development
 
-### Build prerequisites
+## Branches
 
-These instructions are only for Debian/Ubuntu based systems.
+The fork contains many feature branches, one per package or topic. The main development line for EmuELEC NO:
+
+| Branch | Purpose |
+|---|---|
+| `EE_NO_XL` | EmuELEC NO with a 1 GB larger system partition |
+| `EMU_BUMP_NO_XL` | Version updates of emulators and cores, based on `EE_NO_XL` |
+| `MALI_R54_NO_XL` | Mali r54 driver update, based on `EMU_BUMP_NO_XL` |
+| `PERF_NO_XL` | Performance fixes and tuning, based on `MALI_R54_NO_XL` (current test builds) |
+
+Other branches hold single packages or upstream PRs in progress (e.g. `Tsugaru`, `Geartowns`, `sdlcursor`, `touchhle`, `steamlink`).
+
+---
+
+## Building
+
+Prerequisites (Debian/Ubuntu), same as upstream:
 
 ```
-$ apt install gcc make git unzip wget xz-utils libsdl2-dev libsdl2-mixer-dev libfreeimage-dev libfreetype6-dev libcurl4-openssl-dev rapidjson-dev libasound2-dev libgl1-mesa-dev build-essential libboost-all-dev cmake fonts-droid-fallback libvlc-dev libvlccore-dev vlc-bin texinfo premake4 golang libssl-dev curl patchelf xmlstarlet default-jre xsltproc libvpx-dev rdfind
+apt install gcc make git unzip wget xz-utils libsdl2-dev libsdl2-mixer-dev libfreeimage-dev libfreetype6-dev libcurl4-openssl-dev rapidjson-dev libasound2-dev libgl1-mesa-dev build-essential libboost-all-dev cmake fonts-droid-fallback libvlc-dev libvlccore-dev vlc-bin texinfo premake4 golang libssl-dev curl patchelf xmlstarlet default-jre xsltproc libvpx-dev rdfind tzdata xfonts-utils lzop
 ```
 
-### Building EmuELEC
-To build EmuELEC locally do the following:
+Clone and pick a branch:
 
 ```
-$ git clone https://github.com/EmuELEC/EmuELEC.git
-$ cd EmuELEC
-$ git checkout dev
-$ PROJECT=Amlogic-ce DEVICE=Amlogic-ng ARCH=aarch64 DISTRO=EmuELEC make image
+git clone https://github.com/worstcase-scenario/EmuELEC.git
+cd EmuELEC
+git checkout PERF_NO_XL
 ```
 
-For the Odroid GO Advance/Super:
-```
-$ PROJECT=Rockchip DEVICE=OdroidGoAdvance ARCH=aarch64 DISTRO=EmuELEC make image
-```
+Update package (`.tar`):
 
-Note: In some cases you may also need to install the tzdata, xfonts-utils and/or lzop packages.
 ```
-$ apt install tzdata xfonts-utils lzop
+PROJECT=Amlogic-ce DEVICE=Amlogic-no ARCH=aarch64 DISTRO=EmuELEC make release
 ```
 
+Full image:
 
-**Remember to use the proper DTB for your device!**
+```
+PROJECT=Amlogic-ce DEVICE=Amlogic-no ARCH=aarch64 DISTRO=EmuELEC make image
+```
 
-### Submitting patches
-Please create a pull request with the changes you made in the dev branch and make sure to include a brief description of what you changed and why you did it.
+Single package (multi-threaded):
 
-## Get in touch
-If you have a question, suggestions for new features, or need help configuring or installing EmuELEC, please visit [our forum](https://emuelec.org/). You may also want to visit our [wiki](https://github.com/EmuELEC/EmuELEC/wiki) or join our [Discord](https://discord.gg/jQWCFwTn5T).
+```
+PROJECT=Amlogic-ce DEVICE=Amlogic-no ARCH=aarch64 DISTRO=EmuELEC ./scripts/build_mt <package>
+```
 
-**EmuELEC DOES NOT INCLUDE KODI**
+**Use the correct device tree (DTB) for your box.**
 
-Please note, this is mainly a personal project, I can't guarantee it will work with your box. I've spent many hours tweaking many things and making sure everything works, but I can't test everything and some things may not work yet. Also, be aware of hardware limitations and don't expect everything to run at 60FPS (especially N64, PSP, and Reicast). I can't guarantee that changes will be incorporated to fit your specific needs, but I welcome pull requests, help testing other boxes, and fixing problems in general.  
-I'm working on this project in my spare time, I'm not making any money from it, so it will take me a while to test all the changes properly, but I'll do my best to help you fix any problems you might have on other boxes, in my spare time.
+---
+
+## Testing and feedback
+
+Test builds are shared with a small group of testers on different devices. When reporting a problem, please include:
+
+- your SoC and box model
+- the emulator and game
+- `/emuelec/logs/emuelec.log`
+- for performance issues: the FPS overlay (or `show fps: advanced` for ARMSX2) and the output of
+  ```
+  dmesg | grep cpufreq; cat /sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq /sys/class/thermal/thermal_zone0/temp
+  ```
+
+For general EmuELEC help, use the official [forum](https://emuelec.org/), [wiki](https://github.com/EmuELEC/EmuELEC/wiki) and [Discord](https://discord.gg/jQWCFwTn5T).
+
+**No ROMs or BIOS files are included or provided.**
+
+---
 
 ## License
 
-EmuELEC is based on CoreELEC, which in turn is licensed under the GPLv2 (and GPLv2-or-later). All original files created by the EmuELEC team are licensed as GPLv2-or-later and marked as such.
+Same terms as upstream EmuELEC: based on CoreELEC (GPLv2 / GPLv2-or-later). Upstream code keeps its original license; patches to upstream code use the upstream project's license unless stated otherwise.
 
-However, the distro contains many non-commercial emulators/libraries/cores/binaries and therefore **cannot be sold, bundled, offered, included in commercial products/applications or anything similar, including but not limited to Android devices, smart TVs, TV boxes, handheld devices, computers, SBCs or anything else that can run EmuELEC** with the included emulators/libraries/cores/binaries.
+The distribution contains non-commercial emulators, cores and libraries and therefore **must not be sold, bundled or included in commercial products** (TV boxes, handhelds, SBCs or similar). See the [upstream README](https://github.com/EmuELEC/EmuELEC#license) for the full license and branding terms.
 
-Also note the license section from the README from the CoreELEC team, which has been adapted for EmuELEC:
+EmuELEC logos and branding belong to the EmuELEC team.
 
-As EmuELEC includes code from many upstream projects it includes many copyright owners. EmuELEC makes NO claim of copyright on any upstream code. Patches to upstream code have the same license as the upstream project, unless specified otherwise. For a complete copyright list please checkout the source code to examine license headers. Unless expressly stated otherwise all code submitted to the EmuELEC project (in any form) is licensed under GPLv2-or-later. You are absolutely free to retain copyright. To retain copyright simply add a copyright header to each submitted code page. If you submit code that is not your own work it is your responsibility to place a header stating the copyright.
+---
 
-### Branding
-
-All EmuELEC related logos, videos, images and branding in general are the sole property of EmuELEC. They are all copyrighted by the EmuELEC team and may not be included in any commercial application without proper permission (yes, that includes EmuELEC bundled with ROMS for donations!).
-
-However, you have permission to include/modify them in your forks/projects as long as they are fully open source and freely available (i.e. not under a bunch of "click on this sponsored ad to get the link!" buttons) and do not violate any copyright laws, even if you receive donations for such a project (we are not against donations for honest people!), we just ask that you give us the appropriate credits and if possible a link to this repo.
-
-Happy retrogaming!
+Credits to the EmuELEC, CoreELEC, LibreELEC, Lakka and Batocera teams and to all upstream emulator developers.
