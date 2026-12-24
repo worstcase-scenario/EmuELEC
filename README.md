@@ -82,17 +82,6 @@ PROJECT=Amlogic-ce DEVICE=Amlogic-no ARCH=aarch64 DISTRO=EmuELEC ./scripts/build
 
 ---
 
-## Testing and feedback
-
-Test builds are shared with a small group of testers on different devices. When reporting a problem, please include:
-
-- your SoC and box model
-- the emulator and game
-- `/emuelec/logs/emuelec.log`
-- for performance issues: the FPS overlay (or `show fps: advanced` for ARMSX2) and the output of
-  ```
-  dmesg | grep cpufreq; cat /sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq /sys/class/thermal/thermal_zone0/temp
-  ```
 
 For general EmuELEC help, use the official [forum](https://emuelec.org/), [wiki](https://github.com/EmuELEC/EmuELEC/wiki) and [Discord](https://discord.gg/jQWCFwTn5T).
 
