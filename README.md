@@ -89,6 +89,207 @@ For general EmuELEC help, use the official [forum](https://emuelec.org/), [wiki]
 
 ---
 
+## Available systems and emulators
+
+Generated from `es_systems.json` in this branch. The default emulator/core of each system is shown in **bold**. Libretro cores are listed by core name, standalone emulators by their ES emulator name.
+
+190 systems.
+
+| Manufacturer | System | Emulators / cores |
+|---|---|---|
+|  | Discrete Integrated Circuit Emulator | **`dice`** |
+|  | Electronika | **`bk`** |
+|  | Lowres NX | **`lowresnx`** |
+|  | PuzzleScript | **`puzzlescript`** |
+|  | TEC Redshift | **`exa`** |
+|  | Video Driver | **`HYPSEUS`** |
+|  | Z-Machine | **`mojozork`** |
+| Aaron Giles | Dreamm | **`dreamm`** |
+| Acorn Computers | Archimedes | **`mame`**, `mame_auto` |
+| Acorn Computers | Electron | **`mame`**, `mame_auto` |
+| Acorn Electronics | BBC Micro | **`mame`**, `mame_auto`, `b2` |
+| Aduros | Wasm-4 | **`wasm4`** |
+| Amstrad | Amstrad CPC | **`cap32`** |
+| Amstrad | Amstrad GX4000 | **`cap32`** |
+| APF Electronics | APF-MP1000 | **`mame`**, `mame_auto` |
+| Apple | Apple 2 | **`applewin`**, `mame`, `mame_auto` |
+| Apple | Apple IIgs | **`gsplus`**, `mame`, `mame_auto` |
+| Apple | iPhone | **`touchhle`** |
+| Apple | Macintosh | **`basilisk2`**, `mame`, `mame_auto`, `minivmac` |
+| Arcade | Arcade | `AdvanceMame`, **`mame2003_plus`**, `mame2010`, `fbneo`, `fbalpha2012`, `mame`, `FBNEOSA (FbneoSA)`, `MAMESA (mamesa)`, `MAMESA (mamesa-malisx2)`, `MAMESA (mamesa-gles)` |
+| Arcade | Arcade MAME | **`AdvanceMame`**, `mame2003_plus`, `mame2010`, `fbneo`, `fbalpha2012`, `mame`, `FBNEOSA (FbneoSA)`, `MAMESA (mamesa)`, `MAMESA (mamesa-malisx2)`, `MAMESA (mamesa-gles)` |
+| Arcade | Daphne | **`HYPSEUS`**, `daphne` |
+| Arcade | Final Burn Neo | **`fbneo`**, `mame2003_plus`, `fbalpha2012`, `FBNEOSA (FbneoSA)`, `MAMESA (mamesa)`, `MAMESA (mamesa-malisx2)`, `MAMESA (mamesa-gles)` |
+| Atari | Atari 2600 | **`STELLASA`**, `stella` |
+| Atari | Atari 5200 | **`a5200`**, `atari800` |
+| Atari | Atari 7800 | **`prosystem`** |
+| Atari | Atari 800 | **`atari800`** |
+| Atari | Atari Jaguar | **`bigpemu`**, `virtualjaguar` |
+| Atari | Atari Jaguar CD | **`bigpemu`**, `virtualjaguar` |
+| Atari | Atari Lynx | **`handy`**, `mednafen_lynx`, `gearlynx` |
+| Atari | Atari ST | `HATARISA`, **`hatari`** |
+| Bally Manufacturing | Bally Astrocade | **`mame`**, `mame_auto` |
+| Bandai | Bandai Wonderswan | **`mednafen_wswan`** |
+| Bandai | Bandai Wonderswan Color | **`mednafen_wswan`** |
+| Bandai | SuFami Turbo | **`snes9x`**, `mesen-s` |
+| belogic | uzebox | `uzem` |
+| Capcom | Capcom PlaySystem 1 | `AdvanceMame`, `mame2003_plus`, `mame2010`, **`fbneo`**, `fbalpha2012`, `mame`, `FBNEOSA (FbneoSA)`, `MAMESA (mamesa)`, `MAMESA (mamesa-malisx2)`, `MAMESA (mamesa-gles)` |
+| Capcom | Capcom PlaySystem 2 | `AdvanceMame`, `mame2003_plus`, `mame2010`, **`fbneo`**, `fbalpha2012`, `mame`, `FBNEOSA (FbneoSA)`, `MAMESA (mamesa)`, `MAMESA (mamesa-malisx2)`, `MAMESA (mamesa-gles)` |
+| Capcom | Capcom PlaySystem 3 | `AdvanceMame`, `mame2003_plus`, `mame2010`, **`fbneo`**, `fbalpha2012`, `mame`, `FBNEOSA (FbneoSA)`, `MAMESA (mamesa)`, `MAMESA (mamesa-malisx2)`, `MAMESA (mamesa-gles)` |
+| Carra | Vircon32 | **`vircon32`** |
+| Coleco | ColecoVision | **`bluemsx`**, `gearcoleco`, `jollycv` |
+| Commodore | Commodore 128 | **`vice_x128`** |
+| Commodore | Commodore 64 | **`vice_x64`**, `vice_x64sc` |
+| Commodore | Commodore Amiga | `AMIBERRY (AMIBERRY-LITE)`, `AMIBERRY`, **`puae`**, `puae2021`, `uae4arm_32b` |
+| Commodore | Commodore Amiga CD 32 | `AMIBERRY (AMIBERRY-LITE)`, `AMIBERRY`, **`puae`**, `puae2021`, `uae4arm_32b` |
+| Commodore | Commodore Plus4 | **`vice_xplus4`** |
+| Commodore | Commodore Vic 20 | **`vice_xvic`** |
+| Dingoo | Dingoo A320 | **`dingooemu`** |
+| Dragon Data | Dragon 32 | **`xroar`**, `mame`, `mame_auto` |
+| Dragon Data | Dragon 64 | **`xroar`**, `mame`, `mame_auto` |
+| EasyRPG | EasyRPG | **`easyrpg`** |
+| Elektor | Elektor TV Games Computer | **`amiarcadia`**, `mame`, `mame_auto` |
+| Elektronika Inženjering | Galaksija | **`galaksija`** |
+| Emerson | Arcadia 2001 | **`amiarcadia`**, `mame`, `mame_auto` |
+| EmuELEC | Media Player | `mpv`, `ffplay` |
+| Entex Industries | Adventure Vision | **`mame`**, `mame_auto` |
+| Epoch | Cassette Vision | **`pd777`** |
+| Epoch Co. | Super Cassette Vision | **`emuscv`** |
+| Fairchild | Channel F | **`freechaf`** |
+| freej2me | Java Games | **`freej2me`** |
+| Fujitsu | FM Towns | `mame`, `mame_auto`, `geartowns`, **`tsugaru`** |
+| Fujitsu | Fujitsu Micro 7 | **`mame`**, `mame_auto` |
+| Funtech | Super A'Can | **`v_bear`** |
+| Game Park | GP 32 | **`gp32emu`**, `mame`, `mame_auto` |
+| gmloader | Gamemaker Loader | **`gmloader`** |
+| Hartung | Game Master | **`mame`**, `mame_auto` |
+| id | Doom | `prboom`, **`Chocolate-Doom`**, `LZDoom`, `GZDoom` |
+| id | Wolfenstein 3D | **`ECWolf (ecwolf)`** |
+| IGS | PolyGame Master | **`mame`**, `MAMESA (mamesa)`, `MAMESA (mamesa-malisx2)`, `MAMESA (mamesa-gles)` |
+| Interton | Interton Video Computer 4000 | **`amiarcadia`**, `mame`, `mame_auto` |
+| Joseph Weisbecker | CHIP-8 | **`jaxe`** |
+| Karaoke | Karaoke | **`pocketcdg`** |
+| Kevin Bates | Arduboy | **`arduous`**, `ardens` |
+| Lexaloffle | PICO-8 fantasy console | **`Pico-8`**, `fake08` |
+| LucasArts | ScummVM | **`SCUMMVMSA`**, `scummvm` |
+| Macromedia | Adobe Flash Player | **`ruffle`**, `azahar-sa` |
+| Magnavox - Philips | Magnavox Odyssey 2 | **`o2em`** |
+| Magnavox - Philips | Philips VideoPac | **`o2em`** |
+| Mattel | Captain Power | **`HYPSEUS`** |
+| Mattel | Mattel Intellivision | **`freeintv`**, `jzintv` |
+| Memotech | Memotech MTX 512 | **`memu`**, `mame`, `mame_auto` |
+| Microsoft | DOS x86 | `DOSBOXSDL2`, **`dosbox_pure`**, `dosbox_svn`, `virtualxt`, `geardox` |
+| Microsoft | MSX | **`openmsx`**, `bluemsx`, `fmsx` |
+| Microsoft | MSX TURBO R | **`openmsx`** |
+| Microsoft | MSX2 | **`openmsx`**, `bluemsx`, `fmsx` |
+| Microsoft | MSX2+ | **`openmsx`**, `bluemsx`, `fmsx` |
+| Microsoft | Pocket PC | **`pockethle`** |
+| Miles Gordon Technology | SAM Coupé | **`simcoupe`** |
+| Milton Bradley | Milton Bradley Microvision | **`mame`**, `mame_auto`, `mvem` |
+| Milton Bradley | Milton Bradley Vectrex | **`vecx`** |
+| NEC | NEC PC-8800 | **`quasi88`** |
+| NEC | NEC PC-9800 | **`np2kai`**, `nekop2` |
+| NEC | NEC PC-Engine | **`mednafen_pce_fast`**, `mednafen_supergrafx`, `geargrafx` |
+| NEC | NEC PC-Engine CD | **`mednafen_pce_fast`**, `mednafen_supergrafx`, `geargrafx` |
+| NEC | NEC PC-FX | **`mednafen_pcfx`** |
+| NEC | NEC Super Grafx | **`mednafen_supergrafx`**, `mednafen_pce_fast`, `geargrafx` |
+| NEC | NEC TurboGrafx 16 | **`mednafen_pce_fast`**, `mednafen_supergrafx`, `geargrafx` |
+| NEC | NEC TurboGrafx 16-CD | **`mednafen_pce_fast`**, `mednafen_supergrafx`, `geargrafx` |
+| Nesbox | TIC-80 | **`tic80`** |
+| Nintendo | Nintendo 3DS | **`azahar`**, `azahar-sa`, `pocket-native` |
+| Nintendo | Nintendo 64 | **`mupen64plus_next`**, `mupen64plus_next_alt`, `mupen64plus_32b`, `parallel_n64_32b`, `mupen64plussa (rice)`, `mupen64plussa (glide64mk2)` |
+| Nintendo | Nintendo DS | **`melonds`**, `desmume`, `melondsds` |
+| Nintendo | Nintendo Entertainment System | **`nestopia`**, `fceumm`, `fceumm_mod`, `mesen` |
+| Nintendo | Nintendo Entertainment System Hacks | **`nestopia`**, `fceumm`, `fceumm_mod`, `mesen` |
+| Nintendo | Nintendo Famicom | **`nestopia`**, `fceumm`, `fceumm_mod`, `mesen` |
+| Nintendo | Nintendo Famicom Disk System | **`nestopia`**, `fceumm`, `fceumm_mod`, `mesen` |
+| Nintendo | Nintendo Game and Watch | **`gw`** |
+| Nintendo | Nintendo Game Boy | **`gambatte`**, `gearboy`, `sameboy`, `tgbdual`, `mgba`, `vbam`, `vba_next`, `mesen-s` |
+| Nintendo | Nintendo Game Boy Advance | **`mgba`**, `gpsp`, `vbam`, `vba_next` |
+| Nintendo | Nintendo Game Boy Advance hacks | **`mgba`**, `gpsp`, `vbam`, `vba_next` |
+| Nintendo | Nintendo Game Boy Color | **`gambatte`**, `gearboy`, `sameboy`, `tgbdual`, `mgba`, `vbam`, `vba_next`, `mesen-s` |
+| Nintendo | Nintendo Game Boy Color Hacks | **`gambatte`**, `gearboy`, `sameboy`, `tgbdual`, `mgba`, `vbam`, `vba_next`, `mesen-s` |
+| Nintendo | Nintendo Game Boy Hacks | **`gambatte`**, `gearboy`, `sameboy`, `tgbdual`, `mgba`, `vbam`, `vba_next`, `mesen-s` |
+| Nintendo | Nintendo GameCube | **`dolphin`** |
+| Nintendo | Nintendo Super Famicom | **`snes9x`**, `snes9x2010`, `snes9x2002`, `snes9x2005_plus`, `mesen-s`, `mednafen_supafaust` |
+| Nintendo | Nintendo Super Nintendo | **`snes9x`**, `snes9x2010`, `snes9x2002`, `snes9x2005_plus`, `mesen-s`, `mednafen_supafaust` |
+| Nintendo | Nintendo Super Nintendo Hacks | **`snes9x`**, `snes9x2010`, `snes9x2002`, `snes9x2005_plus`, `mesen-s`, `mednafen_supafaust` |
+| Nintendo | Nintendo Virtual Boy | **`mednafen_vb`**, `vboycolor` |
+| Nintendo | Nintendo Wii | **`dolphin`** |
+| Nintendo | Pokemon Mini | **`pokemini`** |
+| Nintendo | Satellaview | **`snes9x`**, `mesen-s` |
+| Nintendo - Near | Near's Super Nintendo MSU1 | **`snes9x`**, `mednafen_supafaust`, `mesen-s` |
+| Nokia | Nokia N-Gage | **`eka2l1`** |
+| Palm | Palm OS (m515) | **`mu`** |
+| Panasonic | Panasonic 3DO | **`opera`** |
+| Panic | Playdate | **`cranked`** |
+| Philips | Philips CDI | **`same_cdi`**, `zcdi` |
+| Philips | Philips P2000T | **`m2000`** |
+| Pioneer | LaserActive Mega LD | **`genesis_plus_gx_megald`** |
+| Pioneer | MSX Palcom LaserDisc | **`openmsx-ld`** |
+| Ports | ikemen | **`ikemen`** |
+| Ports | OpenBOR | **`OPENBOR (OpenBOR)`**, `OPENBOR (OpenBORff)` |
+| Ports | Ports | **`ports`** |
+| Sammy | Atomiswave | **`flycast`**, `flycast_32b`, `flycastsa`, `flycast_dojo`, `retrorun (flycast)`, `retrorun (flycast_32b)` |
+| Sega | Sega 32X | `picodrive` |
+| Sega | Sega CD | **`genesis_plus_gx`**, `picodrive` |
+| Sega | Sega Dreamcast | **`flycast`**, `flycast_32b`, `flycastsa`, `flycast_dojo`, `retrorun (flycast)`, `retrorun (flycast_32b)` |
+| Sega | Sega Game Gear | **`gearsystem`**, `genesis_plus_gx`, `picodrive` |
+| Sega | Sega Game Gear Hacks | **`gearsystem`**, `genesis_plus_gx`, `picodrive` |
+| Sega | Sega Genesis | **`genesis_plus_gx`**, `genesis_plus_gx_cart_special`, `genesis_plus_gx_wide`, `clownmdemu`, `picodrive` |
+| Sega | Sega Genesis Hacks | **`genesis_plus_gx`**, `genesis_plus_gx_wide`, `genesis_plus_gx_cart_special`, `clownmdemu`, `picodrive` |
+| Sega | Sega Master System | **`gearsystem`**, `genesis_plus_gx`, `clownmdemu`, `picodrive` |
+| Sega | Sega Mega Drive | **`genesis_plus_gx`**, `genesis_plus_gx_cart_special`, `clownmdemu`, `genesis_plus_gx_wide`, `picodrive` |
+| Sega | Sega Mega Drive Japan | **`genesis_plus_gx`**, `genesis_plus_gx_wide`, `clownmdemu`, `genesis_plus_gx_cart_special`, `picodrive` |
+| Sega | Sega Mega Drive MSU | **`genesis_plus_gx_wide`**, `clownmdemu`, `genesis_plus_gx` |
+| Sega | Sega Model 1 | **`keisho`**, `keisho (keisho-gles)`, `keisho (keisho-sw)` |
+| Sega | Sega Model 2 | **`sm2`**, `keisho`, `keisho (keisho-gles)`, `keisho (keisho-sw)` |
+| Sega | Sega Model 3 | **`keisho`**, `keisho (keisho-gles)`, `keisho (keisho-sw)` |
+| Sega | Sega Naomi | **`flycast`**, `flycast_32b`, `flycastsa`, `flycast_dojo`, `retrorun (flycast)`, `retrorun (flycast_32b)` |
+| Sega | Sega Pico | **`genesis_plus_gx`** |
+| Sega | Sega Saturn | `yabasanshiro`, `mednafen_saturn`, **`yabasanshiro (yabasanshiroSA_pirry)`**, `yabasanshiro (yabasanshiroSA_pirryvk)`, `ymir` |
+| Sega | Sega SC-3000 | **`bluemsx`** |
+| Sega | Sega SG-1000 | **`gearsystem`**, `genesis_plus_gx`, `picodrive` |
+| Sharp | Sharp X1 | **`x1`** |
+| Sharp | Sharp X68000 | **`px68k`** |
+| Sinclair | Sinclair ZX Spectrum | **`fuse`** |
+| Sinclair | Sinclair ZX81 | **`81`** |
+| SNK | SNK Neo-Geo | **`fbneo`**, `mame2003_plus`, `fbalpha2012`, `geolith`, `FBNEOSA (FbneoSA)`, `MAMESA (mamesa)`, `MAMESA (mamesa-malisx2)`, `MAMESA (mamesa-gles)` |
+| SNK | SNK Neo-Geo CD | **`neocd`**, `fbneo` |
+| SNK | SNK Neo-Geo Pocket | **`mednafen_ngp`** |
+| SNK | SNK Neo-Geo Pocket Color | **`mednafen_ngp`** |
+| Solarus | Solarus | **`Solarus (solarus)`** |
+| Sony | Sony Playstation | **`pcsx_rearmed_32b`**, `pcsx_rearmed`, `swanstation`, `Duckstation (duckstation)`, `PPSSPPSDL` |
+| Sony | Sony Playstation 2 | **`armsx2SA`**, `armsx2SA (armsx2SA-malisx2)` |
+| Sony | Sony Playstation Portable | **`PPSSPPSDL`** |
+| Sony | Sony Playstation Portable Minis | **`PPSSPPSDL`** |
+| Sony | Sony Playstation Vita | **`vita3k`**, `vita3k (vita3k-malisx2)` |
+| Sony | Sony PocketStation | **`pokket`** |
+| Sunplus | Native 32 | **`native32emu`** |
+| Tandy | Tandy MC-10 | **`xroar`**, `mame`, `mame_auto` |
+| Tandy | TRS-80 CoCo | **`xroar`**, `mame`, `mame_auto` |
+| Tandy | TRS-80 CoCo 3 | **`xroar`**, `mame`, `mame_auto` |
+| Tangerine Computer Systems | Oric Atmos | **`oricutron`**, `mame`, `mame_auto` |
+| TecToy | Zeebo | **`zeebx`**, `zeebx-sa` |
+| Texas Instruments | Texas Instruments TI-83 | **`numero`** |
+| Texas Instruments | Texas Instruments TI-99/4A | **`mame`**, `mame_auto`, `ti99sim` |
+| Thomson | Thomson - MO/TO | **`theodore`** |
+| Tiger Electronics | Game.com | **`mame`**, `mame_auto` |
+| Tiger Telematics | Gizmondo | **`pockethle`** |
+| Tomy | Tomy Tutor | **`mame`**, `mame_auto` |
+| Tsukuda Original | Othello Multivision | **`picodrive`** |
+| Valve | Steam Link | **`steamlink`** |
+| Visual Pinball | Visual Pinball | **`vpinball`** |
+| VTech | CreatiVision | **`mame`**, `mame_auto`, `jollycv` |
+| Vtech | Socrates | **`mame`**, `mame_auto` |
+| Vtech | V.Smile | **`mame`**, `mame_auto` |
+| watara | Supervision | **`potator`** |
+| Welback Holdings | MegaDuck | **`sameduck`** |
+| Worlds of Wonder | ActionMax | **`HYPSEUS`** |
+| X16Community | Commander X16 | **`x16emu`** |
+
+---
+
 ## License
 
 Same terms as upstream EmuELEC: based on CoreELEC (GPLv2 / GPLv2-or-later). Upstream code keeps its original license; patches to upstream code use the upstream project's license unless stated otherwise.
