@@ -89,6 +89,38 @@ For general EmuELEC help, use the official [forum](https://emuelec.org/), [wiki]
 
 ---
 
+## Supported devices and DTBs
+
+EmuELEC NO uses CoreELEC's Amlogic-no kernel (5.15). The image ships these device trees in `device_trees/` (from the kernel's DTS `Makefile`). Copy the one for your box to the root of the boot partition and rename it to `dtb.img`.
+
+Generic DTBs (`2g`, `4g`, `_1gbit` = gigabit Ethernet) are for boxes without their own entry.
+
+**Tested by our testers so far:** S905X4 (X96 X4, `sc2_s905x4_x96_x4_4g`) and S922X (Odroid N2). All other devices are untested with this fork – they share the kernel with CoreELEC NO, but emulator performance and the Vulkan driver depend on the GPU.
+
+114 DTBs.
+
+| SoC | DTBs |
+|---|---|
+| S905X2 | `g12a_s905x2_2g`, `g12a_s905x2_2g_1gbit`, `g12a_s905x2_4g`, `g12a_s905x2_4g_1gbit`, `g12a_s905x2_beelink_gt_mini_a_2g`, `g12a_s905x2_beelink_gt_mini_a_4g`, `g12a_s905x2_beelink_gt1_mini_2g`, `g12a_s905x2_beelink_gt1_mini_4g`, `g12a_s905x2_mecool_m8s_plus_t2` |
+| S905Y2 | `g12a_s905y2_2g`, `g12a_s905y2_4g`, `g12a_s905y2_radxa_zero` |
+| S922X | `g12b_s922x_bananapi_m2s`, `g12b_s922x_beelink_gt_king`, `g12b_s922x_beelink_gt_king_rev_a`, `g12b_s922x_beelink_gs_king_x`, `g12b_s922x_beelink_gs_king_x_rev_a`, `g12b_s922x_minix_u22xj_max`, `g12b_s922x_minix_u22xj_max_rev_a`, `g12b_s922x_minix_u22xj`, `g12b_s922x_minix_u22xj_rev_a`, `g12b_s922x_odroid_n2`, `g12b_s922x_odroid_n2plus`, `g12b_s922x_odroid_n2plus_rev_c`, `g12b_s922x_ugoos_am6_2g`, `g12b_s922x_ugoos_am6_4g`, `g12b_s922x_ugoos_am6_rev_a_2g`, `g12b_s922x_ugoos_am6_rev_a_4g`, `g12b_s922x_ugoos_am6b_2g`, `g12b_s922x_ugoos_am6b_4g`, `g12b_s922x_ugoos_am6b_rev_a_2g`, `g12b_s922x_ugoos_am6b_rev_a_4g` |
+| S922Z | `g12b_s922z_amazon_2nd_gen_cube` |
+| A311D | `g12b_a311d_bananapi_m2s`, `g12b_a311d_khadas_vim3`, `g12b_a311d_radxa_zero2`, `g12b_a311d_libre_computer_alta` |
+| S905X3 | `sm1_s905x3_2g`, `sm1_s905x3_2g_1gbit`, `sm1_s905x3_4g`, `sm1_s905x3_4g_1gbit`, `sm1_s905x3_bananapi_m2pro`, `sm1_s905x3_bananapi_m5`, `sm1_s905x3_beelink_gt1mini2_2g`, `sm1_s905x3_beelink_gt1mini2_4g`, `sm1_s905x3_buzztv_xrs4500`, `sm1_s905x3_gtcombo`, `sm1_s905x3_odroid_c4`, `sm1_s905x3_mecool_k5`, `sm1_s905x3_starnet_apple_x3`, `sm1_s905x3_tiger_1b`, `sm1_s905x3_magicsee_c500_pro_2g`, `sm1_s905x3_magicsee_c500_pro_4g`, `sm1_s905x3_ugoos_x3_pro_4g_1gbit` |
+| S905D3 | `sm1_s905d3_libre_computer_solitude`, `sm1_s905d3_khadas_vim3l` |
+| S905X4 | `sc2_s905x4_2g`, `sc2_s905x4_2g_1gbit`, `sc2_s905x4_4g`, `sc2_s905x4_4g_1gbit`, `sc2_s905x4_buzztv_u5_4g_1gbit`, `sc2_s905x4_buzztv_x5_2g`, `sc2_s905x4_buzztv_x5_2g_1gbit`, `sc2_s905x4_buzztv_x5_4g`, `sc2_s905x4_buzztv_x5_4g_1gbit`, `sc2_s905x4_mecool_kt1`, `sc2_s905x4_mecool_kt1_s2x`, `sc2_s905x4_sei_smb_280_id5`, `sc2_s905x4_sei_smb_280_id6`, `sc2_s905x4_sei_smb_280_id7`, `sc2_s905x4_tencent_aurora_6s`, `sc2_s905x4_ugoos_am7`, `sc2_s905x4_ugoos_x4`, `sc2_s905x4_tanix_x4_2g`, `sc2_s905x4_tanix_x4_2g_1gbit`, `sc2_s905x4_tanix_x4_4g`, `sc2_s905x4_tanix_x4_4g_1gbit`, `sc2_s905x4_x96_x4_2g`, `sc2_s905x4_x96_x4_2g_1gbit`, `sc2_s905x4_x96_x4_4g`, `sc2_s905x4_x96_x4_4g_1gbit` |
+| S905W2 | `s4_s905w2_2g`, `s4_s905w2_4g` |
+| S905Y4 | `s4_s905y4_2g`, `s4_s905y4_4g`, `s4_s905y4_buzztv_hd5_2g`, `s4_s905y4_buzztv_hd5_4g`, `s4_s905y4_khadas_vim1s` |
+| S905X5M | `s7d_s905x5m_2g`, `s7d_s905x5m_2g_1gbit`, `s7d_s905x5m_4g`, `s7d_s905x5m_4g_1gbit`, `s7d_s905x5m_odroid_c5`, `s7d_s905x5m_ugoos_x5m_pro`, `s7d_s905x5m_ugoos_sk4`, `s7d_s905x5m_xiaomi_3rd_gen` |
+| S905Y5 | `s7_s905y5_2g`, `s7_s905y5_4g`, `s7_s905y5_sei_900_hdplus` |
+| S905X5 | `s6_s905x5_ugoos_am9`, `s6_s905x5_ugoos_am9_pro` |
+| S905X5L | `s6_s905x5l_magentatv_one` |
+| S928X | `s5_s928x_minix_u8k_ultra`, `s5_s928x_tencent_aurora_5x`, `s5_s928x_ugoos_am8_4g`, `s5_s928x_ugoos_am8_8g`, `s5_s928x_ugoos_sk1_8g`, `s5_s928x_x96_x10_4g`, `s5_s928x_x96_x10_8g` |
+| A311D2 | `t7_a311d2_beelink_gt_king_ii_4g`, `t7_a311d2_beelink_gt_king_ii_8g`, `t7_a311d2_khadas_vim4`, `t7c_a311d2_khadas_vim4n` |
+| POP1-G | `t7_pop1-g_amazon_3rd_gen_cube` |
+
+---
+
 ## Available systems and emulators
 
 Generated from `es_systems.json` in this branch. The default emulator/core of each system is shown in **bold**. Libretro cores are listed by core name, standalone emulators by their ES emulator name.
@@ -265,39 +297,4 @@ Generated from `es_systems.json` in this branch. The default emulator/core of ea
 | Sony | Sony Playstation Portable Minis | **`PPSSPPSDL`** |
 | Sony | Sony Playstation Vita | **`vita3k`**, `vita3k (vita3k-malisx2)` |
 | Sony | Sony PocketStation | **`pokket`** |
-| Sunplus | Native 32 | **`native32emu`** |
-| Tandy | Tandy MC-10 | **`xroar`**, `mame`, `mame_auto` |
-| Tandy | TRS-80 CoCo | **`xroar`**, `mame`, `mame_auto` |
-| Tandy | TRS-80 CoCo 3 | **`xroar`**, `mame`, `mame_auto` |
-| Tangerine Computer Systems | Oric Atmos | **`oricutron`**, `mame`, `mame_auto` |
-| TecToy | Zeebo | **`zeebx`**, `zeebx-sa` |
-| Texas Instruments | Texas Instruments TI-83 | **`numero`** |
-| Texas Instruments | Texas Instruments TI-99/4A | **`mame`**, `mame_auto`, `ti99sim` |
-| Thomson | Thomson - MO/TO | **`theodore`** |
-| Tiger Electronics | Game.com | **`mame`**, `mame_auto` |
-| Tiger Telematics | Gizmondo | **`pockethle`** |
-| Tomy | Tomy Tutor | **`mame`**, `mame_auto` |
-| Tsukuda Original | Othello Multivision | **`picodrive`** |
-| Valve | Steam Link | **`steamlink`** |
-| Visual Pinball | Visual Pinball | **`vpinball`** |
-| VTech | CreatiVision | **`mame`**, `mame_auto`, `jollycv` |
-| Vtech | Socrates | **`mame`**, `mame_auto` |
-| Vtech | V.Smile | **`mame`**, `mame_auto` |
-| watara | Supervision | **`potator`** |
-| Welback Holdings | MegaDuck | **`sameduck`** |
-| Worlds of Wonder | ActionMax | **`HYPSEUS`** |
-| X16Community | Commander X16 | **`x16emu`** |
-
----
-
-## License
-
-Same terms as upstream EmuELEC: based on CoreELEC (GPLv2 / GPLv2-or-later). Upstream code keeps its original license; patches to upstream code use the upstream project's license unless stated otherwise.
-
-The distribution contains non-commercial emulators, cores and libraries and therefore **must not be sold, bundled or included in commercial products** (TV boxes, handhelds, SBCs or similar). See the [upstream README](https://github.com/EmuELEC/EmuELEC#license) for the full license and branding terms.
-
-EmuELEC logos and branding belong to the EmuELEC team.
-
----
-
-Credits to the EmuELEC, CoreELEC, LibreELEC, Lakka and Batocera teams and to all upstream emulator developers.
+| Sunplus | Native 32 | **`native32e
